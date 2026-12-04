@@ -20,7 +20,7 @@ describe('copyLocalApp', () => {
     exitSpy?.mockRestore();
   });
 
-  it('copies source and skips node_modules, .env, and db files', () => {
+  it('copies source and skips node_modules at any depth, artifacts, .env, and db files', () => {
     const source = mkdtempSync(join(tmpdir(), 'src-app-'));
     const target = mkdtempSync(join(tmpdir(), 'dst-app-'));
 
@@ -32,6 +32,12 @@ describe('copyLocalApp', () => {
     writeFileSync(join(source, '.env'), 'SECRET=1\n');
     mkdirSync(join(source, 'prisma'), { recursive: true });
     writeFileSync(join(source, 'prisma', 'dev.db'), 'sqlite');
+    const theme = join(source, 'app', 'themes', 'default');
+    mkdirSync(join(theme, 'node_modules', 'clsx'), { recursive: true });
+    writeFileSync(join(theme, 'index.js'), 'ok');
+    writeFileSync(join(theme, 'node_modules', 'clsx', 'index.js'), 'skip');
+    mkdirSync(join(source, 'artifacts', 'admin-visual'), { recursive: true });
+    writeFileSync(join(source, 'artifacts', 'admin-visual', 'a.png'), 'skip');
 
     const result = copyLocalApp(source, target);
     expect(result.method).toBe('local');
@@ -40,6 +46,10 @@ describe('copyLocalApp', () => {
       'ok'
     );
     expect(existsSync(join(target, 'node_modules'))).toBe(false);
+    const copiedTheme = join(target, 'app', 'themes', 'default');
+    expect(existsSync(join(copiedTheme, 'index.js'))).toBe(true);
+    expect(existsSync(join(copiedTheme, 'node_modules'))).toBe(false);
+    expect(existsSync(join(target, 'artifacts'))).toBe(false);
     expect(existsSync(join(target, '.env'))).toBe(false);
     expect(existsSync(join(target, 'prisma', 'dev.db'))).toBe(false);
   });
