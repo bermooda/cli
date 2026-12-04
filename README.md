@@ -160,7 +160,7 @@ rejected before install (exit code 1). The shop must declare a valid semver
 
 ## Requirements
 
-- Node.js ≥ 22.22.0
+- Node.js ≥ 22.22.0 for the CLI. Shops that run on the Remix v3 server (they have a `server.js`) need Node.js ≥ 24.3; `bermooda dev` detects which kind a shop is
 - Network access to GitHub for remote `install` / `update` (unless `--source`)
 - `git` and `tar` recommended
 - Shop bootstrap uses app `scripts/cli-bootstrap.mjs` when present (admin + `shopName` + optional minimal seed)

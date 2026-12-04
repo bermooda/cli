@@ -4,10 +4,18 @@ import { join } from 'node:path';
 import { APP_NPM_PACKAGE, EXIT, PROJECT_JSON } from '../lib/constants.js';
 import { setupDatabase } from '../lib/db.js';
 import { downloadAppToTemp, getLatestReleaseTag } from '../lib/download.js';
-import { error, info, success } from '../lib/logger.js';
+import { error, info, success, warn } from '../lib/logger.js';
 import { getCliVersion } from '../lib/package-json.js';
 import { loadShopEnv, run } from '../lib/process.js';
-import { assertInShop, readProjectMeta } from '../lib/project.js';
+import {
+  assertInShop,
+  detectServerLayout,
+  readProjectMeta,
+} from '../lib/project.js';
+import {
+  REMIX_UPGRADE_GUIDE,
+  remixUpgradeNotes,
+} from '../lib/remix-upgrade.js';
 import { mergeAppRelease } from '../lib/update-merge.js';
 
 /**
@@ -27,6 +35,7 @@ export async function updateCommand(args = {}) {
   }
 
   const hasGit = existsSync(join(shopRoot, '.git'));
+  const layoutBefore = detectServerLayout(shopRoot);
 
   if (dryRun) {
     console.log(
@@ -105,6 +114,25 @@ export async function updateCommand(args = {}) {
 
   await setupDatabase(shopRoot);
   success(`Shop updated to ${targetLabel}`);
+
+  if (
+    layoutBefore === 'react-router' &&
+    detectServerLayout(shopRoot) === 'remix'
+  ) {
+    warnRemixUpgrade(shopRoot);
+  }
+}
+
+/**
+ * The update moved the shop onto the Remix v3 server: say what it needs.
+ *
+ * @param {string} shopRoot
+ */
+function warnRemixUpgrade(shopRoot) {
+  warn(
+    `The shop now runs on a Remix v3 server (server.js). See ${REMIX_UPGRADE_GUIDE}.`
+  );
+  for (const note of remixUpgradeNotes(shopRoot)) warn(note);
 }
 
 /**
