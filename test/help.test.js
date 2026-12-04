@@ -32,6 +32,14 @@ describe('helpCommand', () => {
     expect(text).not.toMatch(/or main/);
   });
 
+  it('prints dev topic help for both server layouts', async () => {
+    logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    await helpCommand({ command: 'dev' });
+    const text = logSpy.mock.calls.map((c) => c[0]).join('\n');
+    expect(text).toMatch(/npm run dev:server/);
+    expect(text).toMatch(/npx react-router dev/);
+  });
+
   it('prints mcp topic help', async () => {
     logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
     await helpCommand({ command: 'mcp' });

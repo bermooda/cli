@@ -49,6 +49,19 @@ async function hasGit() {
 }
 
 /**
+ * Top-level directories of an app checkout that hold build output, caches or
+ * local state. A local install never copies them.
+ */
+const MACHINE_LOCAL_DIRS = new Set([
+  '.git',
+  '.bermooda',
+  '.react-router',
+  'artifacts',
+  'build',
+  'coverage',
+]);
+
+/**
  * Copy app source from a local checkout (offline / smoke installs).
  * @param {string} sourceDir
  * @param {string} targetDir
@@ -70,15 +83,13 @@ export function copyLocalApp(sourceDir, targetDir) {
     filter: (src) => {
       const base = src.slice(sourceDir.length).replace(/^[/\\]/, '');
       if (!base) return true;
-      const first = base.split(/[/\\]/)[0];
-      // Skip heavy / machine-local dirs
+      const segments = base.split(/[/\\]/);
+      // Skip heavy / machine-local dirs. node_modules at any depth: installed
+      // themes and plugins keep their own, which are platform-specific and
+      // reinstalled (the shop loads extensions from source with them).
       if (
-        first === 'node_modules' ||
-        first === '.git' ||
-        first === 'build' ||
-        first === '.react-router' ||
-        first === 'coverage' ||
-        first === '.bermooda'
+        segments.includes('node_modules') ||
+        MACHINE_LOCAL_DIRS.has(segments[0])
       ) {
         return false;
       }

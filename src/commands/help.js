@@ -84,9 +84,11 @@ Alternate sources: --path, --git, --tarball
 Production server (npm run start). Builds first if build/ is missing.
 `,
 
-  dev: `bermooda dev
+  dev: `bermooda dev [--port <port>]
 
-Development server (npx react-router dev). Loads .env without 1Password op run.
+Development server. Loads .env without 1Password op run.
+Shops with a server.js (Remix v3 server) run npm run dev:server; older shops
+run npx react-router dev.
 `,
 
   version: `bermooda version [--cli|--shop]

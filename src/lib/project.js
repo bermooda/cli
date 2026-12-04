@@ -18,6 +18,22 @@ export function isShopRoot(dir) {
 }
 
 /**
+ * Which server a shop runs on.
+ *
+ * - `'remix'`: a Remix v3 server (`server.js`) in front, React Router as its
+ *   fallback (bermooda's Remix v3 migration, from Phase 1 on).
+ * - `'react-router'`: the React Router dev server and `react-router-serve`.
+ *
+ * Both are supported until the migration has removed React Router.
+ *
+ * @param {string} shopRoot
+ * @returns {'remix' | 'react-router'}
+ */
+export function detectServerLayout(shopRoot) {
+  return existsSync(join(shopRoot, 'server.js')) ? 'remix' : 'react-router';
+}
+
+/**
  * Walk up from startDir looking for a bermooda shop root.
  * @param {string} [startDir]
  * @returns {string | null}

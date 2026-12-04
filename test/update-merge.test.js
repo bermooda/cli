@@ -123,6 +123,8 @@ describe('safeShopPath / allowlists', () => {
   it('documents core paths and preserve list', () => {
     expect(UPDATE_CORE_PATHS).toContain('package.json');
     expect(UPDATE_CORE_PATHS).toContain('app/core');
+    expect(UPDATE_CORE_PATHS).toContain('server.js');
+    expect(UPDATE_CORE_PATHS).toContain('app/router.js');
     expect(UPDATE_PRESERVE).toContain('.env');
     expect(UPDATE_PRESERVE).toContain('node_modules');
   });

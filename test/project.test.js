@@ -6,12 +6,25 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BERMOODA_DIR } from '../src/lib/constants.js';
 import {
   assertInShop,
+  detectServerLayout,
   findProjectRoot,
   isShopRoot,
   readProjectMeta,
   shopMetaDir,
 } from '../src/lib/project.js';
 import { createFixtureShop } from './helpers.js';
+
+describe('detectServerLayout', () => {
+  it('is react-router for shops without server.js', () => {
+    expect(detectServerLayout(createFixtureShop())).toBe('react-router');
+  });
+
+  it('is remix for shops with a server.js', () => {
+    const root = createFixtureShop();
+    writeFileSync(join(root, 'server.js'), 'export {};\n');
+    expect(detectServerLayout(root)).toBe('remix');
+  });
+});
 
 describe('project detection', () => {
   it('detects a valid shop root and walks up from nested dirs', () => {
