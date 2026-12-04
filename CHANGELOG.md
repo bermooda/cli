@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.5.0](https://github.com/bermooda/cli/compare/v1.4.2...v1.5.0) (2026-12-04)
+
+
+### Features
+
+* support shops that run on the Remix v3 server ([76814e0](https://github.com/bermooda/cli/commit/76814e070ab8a049a80d7985d47bf037a7659a62))
+
+
+### Bug Fixes
+
+* skip nested node_modules and artifacts when copying a local app ([49ab416](https://github.com/bermooda/cli/commit/49ab416af0cc8ee0526912816352e80b698052c5))
+
 ## [1.4.2](https://github.com/bermooda/cli/compare/v1.4.1...v1.4.2) (2026-10-10)
 
 
