@@ -35,7 +35,7 @@ This design is implementation-ready for agent handoff: concrete package layout, 
 - Interactive and non-interactive (flag-driven) flows for CI/automation
 - Safe project root detection so plugin/theme/run commands only operate inside a bermooda shop
 - Align install/seed/env with existing app scripts and settings keys (`shopName`, admin via Better Auth credential user, Prisma migrate)
-- Extensible plugin/theme registry so third-party packages can be added without changing core discovery (`import.meta.glob('#/plugins/*/index.server.js')`, themes under `app/themes/`)
+- Extensible plugin/theme registry so third-party packages can be added without changing core discovery: the platform scans `app/plugins/*/` (entry `index.server.js`) and `app/themes/*/` (entry `index.js`) at server startup with `fs` + `import()` (older shops used `import.meta.glob`)
 - Independent versioning and release of CLI vs app (semver tags on `bermooda-cli` repo)
 
 ### Non-goals (v1)
@@ -62,7 +62,7 @@ This design is implementation-ready for agent handoff: concrete package layout, 
 | Project marker       | Root `package.json` with `"name": "bermooda"` **and** presence of `app/core` + `prisma/schema.prisma`                                                                                                                                                                    | Avoid false positives; CLI may also write `.bermooda/project.json` after install                      |
 | Local vs server      | `--local` → SQLite + minimal env; `--server` → PostgreSQL + production-oriented secrets prompts                                                                                                                                                                          | Matches `docs/cli-specs.md` and `docs/postgres.md`                                                    |
 | Admin + store setup  | After migrate: invoke **shop-side** bootstrap (env-driven seed or `scripts/cli-bootstrap.mjs` shipped in app). Until app lands it, CLI can shell `npm run seed` with `SEED_ADMIN_*` and a small post-step for `shopName` if needed                                       | Seed already supports `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`; shop name is setting key `shopName` |
-| Plugin/theme install | **Default: npm package name** (`npm pack` → copy into `app/plugins/<id>` or `app/themes/<id>`), merge peer deps into shop root, `npm install` in shop + in the extension dir for its own `dependencies`. Alternates: `--path` / `--git` / `--tarball`; registry fallback | Runtime discovery is filesystem + `import.meta.glob`                                                  |
+| Plugin/theme install | **Default: npm package name** (`npm pack` → copy into `app/plugins/<id>` or `app/themes/<id>`), merge peer deps into shop root, `npm install` in shop + in the extension dir for its own `dependencies`. Alternates: `--path` / `--git` / `--tarball`; registry fallback | Runtime discovery is a filesystem scan at server startup (`fs` + `import()`)                          |
 | Engine compatibility | Extension `package.json` must declare `bermooda.engine` as a semver range (e.g. `>=1.0.0`); CLI checks against shop root `version` on `plugin add                                                                                                                        | update`and`theme add                                                                                  | update`; hard-fail before copy/install on mismatch | Prevents installing plugins/themes built for a different app API surface |
 | Registry             | Fallback index URL (default `https://raw.githubusercontent.com/bermooda/registry/main/index.json`) + builtin stub; primary install path is npm                                                                                                                           | Official + third-party packages publish to npm (`@bermooda/plugin-*`, `@bermooda/theme-*`)            |
 | Shop update          | Prefer **git pull --ff-only** when `.git` exists; else download latest app tarball and **merge non-destructive paths**                                                                                                                                                   | Protects `.env`, local plugins/themes, `prisma/*.db`                                                  |
@@ -446,7 +446,7 @@ No plugin discovery changes if packages land in `app/plugins/<id>/`.
 | -------------------------------------- | ------------------------------------------------------- |
 | Monorepo `packages/cli` under bermooda | **Rejected** — CLI is its own org repo (`bermooda-cli`) |
 | Embed full app in CLI npm package      | Huge package; version coupling nightmare                |
-| Plugins as pure npm runtime imports    | App discovery is glob under `app/plugins`               |
+| Plugins as pure npm runtime imports    | App discovery scans folders under `app/plugins`         |
 | Always git clone only                  | Fails without git; tarball more portable                |
 
 ---
