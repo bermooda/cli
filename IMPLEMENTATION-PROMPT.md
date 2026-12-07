@@ -77,7 +77,7 @@ Scaffold exists in `bermooda-cli`:
 - Node ≥ 22.22.0, ESM only
 - Do **not** shell out to 1Password `op run` for `dev`
 - Project root: `package.json` name `"bermooda"` + `app/core` + `prisma/schema.prisma`
-- Plugins → `app/plugins/<id>/`; themes → `app/themes/<id>/` (platform uses `import.meta.glob`)
+- Plugins → `app/plugins/<id>/`; themes → `app/themes/<id>/` (the platform scans these folders at server startup; older shops used `import.meta.glob`)
 - Exit codes: 0 ok, 1 user, 2 network, 3 deps, 4 db, 130 sigint
 - Safe ids: `^[a-z0-9-]+$`; HTTPS-only remote tarballs/registry
 - Prefer small, reviewable commits/PRs per DESIGN.md PR plan (PR-A1 ∥ then CLI polish C3–C7)
