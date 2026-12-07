@@ -3,13 +3,14 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 
 import { EXIT } from './constants.js';
+import { contractWarning } from './contract.js';
 import { assertEngineCompatible } from './engine.js';
 import {
   detectPackageId,
   extractTarball,
   installFromPath,
 } from './fs-install.js';
-import { error, info } from './logger.js';
+import { error, info, warn } from './logger.js';
 import {
   buildNpmSpecifier,
   downloadNpmPackage,
@@ -202,6 +203,16 @@ export async function installExtension(opts) {
       kind,
       id,
     });
+    // A React (contract 1) theme or UI plugin installs, but a shop with the
+    // Remix storefront skips it at startup: say so now.
+    const contractMessage = contractWarning({
+      shopVersion: shopPkg?.version,
+      pkg: extPkg,
+      kind,
+      id,
+      dir: sourceDir,
+    });
+    if (contractMessage) warn(contractMessage);
 
     const destRoot = installFromPath({
       shopRoot,

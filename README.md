@@ -147,6 +147,35 @@ against the shop root `package.json` `version`. Incompatible packages are
 rejected before install (exit code 1). The shop must declare a valid semver
 `version` field.
 
+### Extension contract (`bermooda.contract`)
+
+`bermooda.contract` says how a theme's components, or a plugin's UI (blocks
+and admin or storefront routes), are written: `1` for React (what a package
+without the field is) or `2` for `remix/component`.
+
+```json
+{
+  "bermooda": {
+    "engine": ">=0.14.0",
+    "contract": 2
+  }
+}
+```
+
+From bermooda 0.14 the storefront runs on Remix and renders contract-2
+themes and plugin UI only; it skips React ones at startup. The CLI does not
+refuse them, but it warns:
+
+- `theme add|update` and `plugin add|update` warn when the shop is 0.14 or
+  later and the package is a contract-1 theme or a contract-1 plugin with UI.
+- `bermooda update` lists the installed themes and plugins the updated shop
+  will skip. Update each one to a contract-2 version, for example
+  `bermooda theme update @bermooda/theme-default`.
+
+Server-only plugins (hooks, providers, settings) need no field. See the
+shop's `docs/themes.md` and `docs/plugins.md` for porting a React theme or
+plugin.
+
 ## Exit codes
 
 | Code | Meaning              |
