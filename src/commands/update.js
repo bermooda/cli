@@ -2,10 +2,11 @@ import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { APP_NPM_PACKAGE, EXIT, PROJECT_JSON } from '../lib/constants.js';
+import { findContractWarnings } from '../lib/contract.js';
 import { setupDatabase } from '../lib/db.js';
 import { downloadAppToTemp, getLatestReleaseTag } from '../lib/download.js';
 import { error, info, success, warn } from '../lib/logger.js';
-import { getCliVersion } from '../lib/package-json.js';
+import { getCliVersion, readPackageJson } from '../lib/package-json.js';
 import { loadShopEnv, run } from '../lib/process.js';
 import {
   assertInShop,
@@ -120,6 +121,13 @@ export async function updateCommand(args = {}) {
     detectServerLayout(shopRoot) === 'remix'
   ) {
     warnRemixUpgrade(shopRoot);
+  }
+
+  // From 0.14 the storefront renders contract-2 (remix/component) themes and
+  // plugin UI only; installed React ones are skipped at startup.
+  const shopVersion = readPackageJson(shopRoot)?.version;
+  for (const message of findContractWarnings(shopRoot, shopVersion)) {
+    warn(message);
   }
 }
 
