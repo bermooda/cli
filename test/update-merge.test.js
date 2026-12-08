@@ -90,6 +90,79 @@ describe('mergeAppRelease', () => {
     expect(existsSync(join(shop, 'app', 'core', 'new.js'))).toBe(false);
   });
 
+  it('copies the Remix UI and asset server', () => {
+    const shop = mkdtempSync(join(tmpdir(), 'merge-ui-'));
+    const release = mkdtempSync(join(tmpdir(), 'merge-ui-rel-'));
+    mkdirSync(join(release, 'app', 'ui', 'public'), { recursive: true });
+    writeFileSync(join(release, 'app', 'ui', 'public', 'entry.js'), 'ui');
+    writeFileSync(join(release, 'app', 'assets.server.js'), 'assets');
+
+    const result = mergeAppRelease(shop, release, { sourceRef: 'u' });
+
+    expect(
+      readFileSync(join(shop, 'app', 'ui', 'public', 'entry.js'), 'utf8')
+    ).toBe('ui');
+    expect(readFileSync(join(shop, 'app', 'assets.server.js'), 'utf8')).toBe(
+      'assets'
+    );
+    expect(result.copied).toEqual(
+      expect.arrayContaining(['app/ui', 'app/assets.server.js'])
+    );
+  });
+
+  it('removes the React Router and Vite files a release dropped', () => {
+    const shop = mkdtempSync(join(tmpdir(), 'merge-drop-'));
+    const release = mkdtempSync(join(tmpdir(), 'merge-drop-rel-'));
+    for (const file of [
+      'react-router.config.js',
+      'vite.config.js',
+      'jsconfig.json',
+      'app/root.jsx',
+      'app/entry.server.jsx',
+      'app/components/ui/button.jsx',
+      'app/hooks/use-toaster.jsx',
+      'Dockerfile',
+    ]) {
+      mkdirSync(join(shop, file, '..'), { recursive: true });
+      writeFileSync(join(shop, file), 'old');
+    }
+    mkdirSync(join(release, 'app'), { recursive: true });
+    writeFileSync(join(release, 'app', 'root.jsx'), 'still shipped');
+
+    const result = mergeAppRelease(shop, release, { sourceRef: 'r' });
+
+    expect(result.removed.sort()).toEqual([
+      'app/components',
+      'app/entry.server.jsx',
+      'app/hooks',
+      'jsconfig.json',
+      'react-router.config.js',
+      'vite.config.js',
+    ]);
+    expect(existsSync(join(shop, 'vite.config.js'))).toBe(false);
+    expect(existsSync(join(shop, 'app', 'components'))).toBe(false);
+    // Still in the release: updated, not removed.
+    expect(readFileSync(join(shop, 'app', 'root.jsx'), 'utf8')).toBe(
+      'still shipped'
+    );
+    // Not a dropped path: left alone although the release lacks it.
+    expect(existsSync(join(shop, 'Dockerfile'))).toBe(true);
+  });
+
+  it('dry-run reports dropped paths without removing them', () => {
+    const shop = mkdtempSync(join(tmpdir(), 'merge-drop-dry-'));
+    const release = mkdtempSync(join(tmpdir(), 'merge-drop-dry-rel-'));
+    writeFileSync(join(shop, 'vite.config.js'), 'old');
+
+    const result = mergeAppRelease(shop, release, {
+      sourceRef: 'd',
+      dryRun: true,
+    });
+
+    expect(result.removed).toEqual(['vite.config.js']);
+    expect(existsSync(join(shop, 'vite.config.js'))).toBe(true);
+  });
+
   it('preserves shop-only themes', () => {
     const shop = mkdtempSync(join(tmpdir(), 'merge-theme-'));
     const release = mkdtempSync(join(tmpdir(), 'merge-theme-rel-'));

@@ -27,10 +27,13 @@ export const UPDATE_CORE_PATHS = [
   'app/libs',
   'app/emails',
   'app/hooks',
+  'app/ui',
   'app/utils',
   'app/styles',
+  'app/test',
   'app/root.jsx',
   'app/entry.server.jsx',
+  'app/assets.server.js',
   'app/router.js',
   'app/config.js',
   'app/test-setup.js',
@@ -47,9 +50,26 @@ export const UPDATE_CORE_PATHS = [
   'vite.config.js',
   'vitest.config.js',
   'tsconfig.json',
+  'jsconfig.json',
   'Dockerfile',
   'fly.toml',
   'LICENSE',
+];
+
+/**
+ * Core paths that releases dropped: the React Router app, React and Vite
+ * (bermooda 0.14). An update deletes them from the shop when the release
+ * no longer has them, so stale core files do not linger. Other core paths
+ * missing from a release are left alone.
+ */
+export const UPDATE_REMOVED_PATHS = [
+  'app/root.jsx',
+  'app/entry.server.jsx',
+  'app/components',
+  'app/hooks',
+  'react-router.config.js',
+  'vite.config.js',
+  'jsconfig.json',
 ];
 
 /**
@@ -68,11 +88,12 @@ export const UPDATE_PRESERVE = [
  * @param {string} shopRoot
  * @param {string} releaseRoot
  * @param {{ sourceRef: string, dryRun?: boolean }} opts
- * @returns {{ copied: string[], skipped: string[], preservedPlugins: string[], preservedThemes: string[] }}
+ * @returns {{ copied: string[], skipped: string[], removed: string[], preservedPlugins: string[], preservedThemes: string[] }}
  */
 export function mergeAppRelease(shopRoot, releaseRoot, opts) {
   const copied = [];
   const skipped = [];
+  const removed = [];
   const dryRun = Boolean(opts.dryRun);
 
   for (const rel of UPDATE_CORE_PATHS) {
@@ -100,6 +121,15 @@ export function mergeAppRelease(shopRoot, releaseRoot, opts) {
     debug(`merge: ${rel}`);
   }
 
+  for (const rel of UPDATE_REMOVED_PATHS) {
+    const to = join(shopRoot, rel);
+    if (existsSync(join(releaseRoot, rel)) || !existsSync(to)) continue;
+    assertInside(shopRoot, to);
+    if (!dryRun) rmSync(to, { recursive: true, force: true });
+    removed.push(rel);
+    debug(`remove: ${rel}`);
+  }
+
   // Merge bundled plugins/themes without deleting user-only packages
   const preservedPlugins = mergeExtensionDir(
     shopRoot,
@@ -120,10 +150,10 @@ export function mergeAppRelease(shopRoot, releaseRoot, opts) {
   }
 
   info(
-    `Merged ${copied.length} core path(s); preserved plugins=[${preservedPlugins.join(', ') || 'none'}] themes=[${preservedThemes.join(', ') || 'none'}]`
+    `Merged ${copied.length} core path(s); removed ${removed.length}; preserved plugins=[${preservedPlugins.join(', ') || 'none'}] themes=[${preservedThemes.join(', ') || 'none'}]`
   );
 
-  return { copied, skipped, preservedPlugins, preservedThemes };
+  return { copied, skipped, removed, preservedPlugins, preservedThemes };
 }
 
 /**
