@@ -234,7 +234,7 @@ Updates an existing shop’s **app** code to the latest version.
 
 1. Detect git remote and working tree cleanliness for core paths.
 2. **Git shops:** `git fetch` + fast-forward merge/pull of app default branch. Abort on dirty conflict-prone paths; allow dirty for `.env`, user plugins/themes, `prisma/*.db`.
-3. **Non-git shops:** download latest app tarball to temp; copy allowlisted core paths; never overwrite `.env`, `.bermooda/`, DB files, or user-installed plugins/themes not in the release.
+3. **Non-git shops:** download latest app tarball to temp; copy allowlisted core paths; never overwrite `.env`, `.bermooda/`, DB files, or user-installed plugins/themes not in the release. Delete the core paths a release dropped (`UPDATE_REMOVED_PATHS`: the React Router, React and Vite files of shops before 0.14) when the release no longer has them.
 4. `npm install`
 5. Provider sync + `npm run setup`
 6. Optional: print GitHub release notes for the app
