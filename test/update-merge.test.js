@@ -149,6 +149,76 @@ describe('mergeAppRelease', () => {
     expect(existsSync(join(shop, 'Dockerfile'))).toBe(true);
   });
 
+  it('removes the Prisma files and keeps the SQLite files', () => {
+    const shop = mkdtempSync(join(tmpdir(), 'merge-prisma-'));
+    const release = mkdtempSync(join(tmpdir(), 'merge-prisma-rel-'));
+    for (const file of [
+      'prisma.config.js',
+      'prisma/schema.prisma',
+      'prisma/seed.js',
+      'prisma/migrations/20260101000000_init/migration.sql',
+      'prisma/dev.db',
+      'prisma/queue.db',
+    ]) {
+      mkdirSync(join(shop, file, '..'), { recursive: true });
+      writeFileSync(join(shop, file), 'old');
+    }
+    for (const file of [
+      'drizzle.config.js',
+      'db/seed.js',
+      'db/seed/catalog.js',
+      'db/migrations/sqlite/0000_init/migration.sql',
+    ]) {
+      mkdirSync(join(release, file, '..'), { recursive: true });
+      writeFileSync(join(release, file), 'new');
+    }
+
+    const result = mergeAppRelease(shop, release, { sourceRef: 'p' });
+
+    expect(result.removed.sort()).toEqual([
+      'prisma.config.js',
+      'prisma/migrations',
+      'prisma/schema.prisma',
+      'prisma/seed.js',
+    ]);
+    expect(result.copied).toEqual(
+      expect.arrayContaining([
+        'db/migrations',
+        'db/seed',
+        'db/seed.js',
+        'drizzle.config.js',
+      ])
+    );
+    expect(existsSync(join(shop, 'prisma', 'schema.prisma'))).toBe(false);
+    expect(readFileSync(join(shop, 'prisma', 'dev.db'), 'utf8')).toBe('old');
+    expect(readFileSync(join(shop, 'prisma', 'queue.db'), 'utf8')).toBe('old');
+    expect(
+      existsSync(join(shop, 'db', 'migrations', 'sqlite', '0000_init'))
+    ).toBe(true);
+  });
+
+  it('keeps the SQLite files under db/ when it replaces db/migrations', () => {
+    const shop = mkdtempSync(join(tmpdir(), 'merge-db-'));
+    const release = mkdtempSync(join(tmpdir(), 'merge-db-rel-'));
+    mkdirSync(join(shop, 'db', 'migrations', 'sqlite', 'old'), {
+      recursive: true,
+    });
+    writeFileSync(join(shop, 'db', 'dev.db'), 'data');
+    mkdirSync(join(release, 'db', 'migrations', 'sqlite', 'new'), {
+      recursive: true,
+    });
+
+    mergeAppRelease(shop, release, { sourceRef: 'd' });
+
+    expect(readFileSync(join(shop, 'db', 'dev.db'), 'utf8')).toBe('data');
+    expect(existsSync(join(shop, 'db', 'migrations', 'sqlite', 'old'))).toBe(
+      false
+    );
+    expect(existsSync(join(shop, 'db', 'migrations', 'sqlite', 'new'))).toBe(
+      true
+    );
+  });
+
   it('dry-run reports dropped paths without removing them', () => {
     const shop = mkdtempSync(join(tmpdir(), 'merge-drop-dry-'));
     const release = mkdtempSync(join(tmpdir(), 'merge-drop-dry-rel-'));

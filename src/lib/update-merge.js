@@ -37,6 +37,10 @@ export const UPDATE_CORE_PATHS = [
   'app/router.js',
   'app/config.js',
   'app/test-setup.js',
+  'db/migrations',
+  'db/seed',
+  'db/seed.js',
+  'drizzle.config.js',
   'prisma/schema.prisma',
   'prisma/migrations',
   'prisma/seed.js',
@@ -57,10 +61,11 @@ export const UPDATE_CORE_PATHS = [
 ];
 
 /**
- * Core paths that releases dropped: the React Router app, React and Vite
- * (bermooda 0.14). An update deletes them from the shop when the release
- * no longer has them, so stale core files do not linger. Other core paths
- * missing from a release are left alone.
+ * Core paths that releases dropped: the React Router app, React, Vite and
+ * Prisma (bermooda 0.14). An update deletes them from the shop when the
+ * release no longer has them, so stale core files do not linger. Other core
+ * paths missing from a release are left alone. The `prisma/` folder itself
+ * stays: older shops keep their SQLite files there.
  */
 export const UPDATE_REMOVED_PATHS = [
   'app/root.jsx',
@@ -70,6 +75,10 @@ export const UPDATE_REMOVED_PATHS = [
   'react-router.config.js',
   'vite.config.js',
   'jsconfig.json',
+  'prisma/schema.prisma',
+  'prisma/migrations',
+  'prisma/seed.js',
+  'prisma.config.js',
 ];
 
 /**
@@ -144,7 +153,7 @@ export function mergeAppRelease(shopRoot, releaseRoot, opts) {
     dryRun
   );
 
-  // Never touch DB files under prisma/
+  // Never touch the SQLite files under db/ or prisma/
   if (!dryRun) {
     updateProjectMeta(shopRoot, opts.sourceRef);
   }

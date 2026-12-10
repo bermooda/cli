@@ -45,8 +45,8 @@ bermooda install --local --source /path/to/bermooda --dir ./my-shop -y \
 ### Contributor setup
 
 Fork and clone [bermooda/bermooda](https://github.com/bermooda/bermooda), then
-run setup inside that checkout (installs deps prerequisites, Prisma, and the
-default theme via `npm run extensions:install`):
+run setup inside that checkout (creates `.env`, migrates the database, and
+installs the default theme via `npm run extensions:install`):
 
 ```bash
 git clone https://github.com/<you>/bermooda.git
