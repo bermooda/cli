@@ -13,8 +13,44 @@ export function isShopRoot(dir) {
   const pkg = readPackageJson(dir);
   if (!pkg || pkg.name !== 'bermooda') return false;
   if (!existsSync(join(dir, 'app', 'core'))) return false;
-  if (!existsSync(join(dir, 'prisma', 'schema.prisma'))) return false;
-  return true;
+  return (
+    hasDrizzleDatabase(dir) || existsSync(join(dir, 'prisma', 'schema.prisma'))
+  );
+}
+
+/**
+ * @param {string} shopRoot
+ * @returns {boolean}
+ */
+function hasDrizzleDatabase(shopRoot) {
+  return (
+    existsSync(join(shopRoot, 'drizzle.config.js')) ||
+    existsSync(join(shopRoot, 'db', 'migrations'))
+  );
+}
+
+/**
+ * Which ORM a shop's database runs on.
+ *
+ * - `'drizzle'`: Drizzle ORM, migrations in `db/migrations` and the SQLite
+ *   files in `db/` (bermooda 0.14 and later).
+ * - `'prisma'`: Prisma, with `prisma/schema.prisma` and the SQLite files in
+ *   `prisma/` (bermooda 0.13 and older).
+ *
+ * @param {string} shopRoot
+ * @returns {'drizzle' | 'prisma'}
+ */
+export function detectDatabaseLayout(shopRoot) {
+  return hasDrizzleDatabase(shopRoot) ? 'drizzle' : 'prisma';
+}
+
+/**
+ * The shop folder that holds its SQLite files (`dev.db`, `queue.db`).
+ * @param {string} shopRoot
+ * @returns {'db' | 'prisma'}
+ */
+export function shopDataDir(shopRoot) {
+  return detectDatabaseLayout(shopRoot) === 'drizzle' ? 'db' : 'prisma';
 }
 
 /**
@@ -56,7 +92,7 @@ export function assertInShop(startDir = process.cwd()) {
   const root = findProjectRoot(startDir);
   if (!root) {
     error(
-      'Not inside a bermooda shop. Run this from a shop directory (package.json name "bermooda" with app/core and prisma/schema.prisma), or run `bermooda install` first.'
+      'Not inside a bermooda shop. Run this from a shop directory (package.json name "bermooda" with app/core and db/migrations, or prisma/schema.prisma before 0.14), or run `bermooda install` first.'
     );
     process.exit(EXIT.USER);
   }

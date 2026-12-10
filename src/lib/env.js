@@ -4,6 +4,7 @@ import { join } from 'node:path';
 
 import { EXIT } from './constants.js';
 import { error, success } from './logger.js';
+import { shopDataDir } from './project.js';
 
 /**
  * @returns {string}
@@ -110,8 +111,9 @@ export function readEnvExample(shopRoot) {
   if (existsSync(path)) {
     return readFileSync(path, 'utf8');
   }
-  return `DATABASE_URL="file:./prisma/dev.db"
-QUEUE_DATABASE_PATH="./prisma/queue.db"
+  const dir = shopDataDir(shopRoot);
+  return `DATABASE_URL="file:./${dir}/dev.db"
+QUEUE_DATABASE_PATH="./${dir}/queue.db"
 BETTER_AUTH_SECRET=your-secret-key
 HEALTH_TOKEN=your-health-token
 `;
@@ -119,19 +121,24 @@ HEALTH_TOKEN=your-health-token
 
 /**
  * Defaults for install mode.
+ *
+ * `dataDir` is the shop folder for the SQLite files: `db` from bermooda 0.14
+ * on, `prisma` before (see `shopDataDir`).
+ *
  * @param {'local' | 'server'} mode
- * @param {{ databaseUrl?: string, databaseProvider?: string }} opts
+ * @param {{ databaseUrl?: string, databaseProvider?: string, dataDir?: string }} opts
  */
 export function defaultEnvOverrides(mode, opts = {}) {
+  const dataDir = opts.dataDir ?? 'db';
   /** @type {Record<string, string>} */
   const overrides = {
     BETTER_AUTH_SECRET: randomSecret(),
     HEALTH_TOKEN: randomSecret(),
-    QUEUE_DATABASE_PATH: './prisma/queue.db',
+    QUEUE_DATABASE_PATH: `./${dataDir}/queue.db`,
   };
 
   if (mode === 'local') {
-    overrides.DATABASE_URL = opts.databaseUrl ?? 'file:./prisma/dev.db';
+    overrides.DATABASE_URL = opts.databaseUrl ?? `file:./${dataDir}/dev.db`;
     if (opts.databaseProvider) {
       overrides.DATABASE_PROVIDER = opts.databaseProvider;
     }

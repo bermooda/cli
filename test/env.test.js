@@ -13,6 +13,7 @@ import {
   readEnvExample,
   writeEnvFile,
 } from '../src/lib/env.js';
+import { createFixtureShop } from './helpers.js';
 
 describe('quoteEnvValue', () => {
   it('quotes values with spaces', () => {
@@ -80,12 +81,18 @@ describe('randomSecret / defaultEnvOverrides', () => {
     expect(randomSecret()).not.toBe(s);
   });
 
-  it('local mode defaults to sqlite file URL', () => {
+  it('local mode defaults to sqlite file URL in db/', () => {
     const o = defaultEnvOverrides('local');
-    expect(o.DATABASE_URL).toBe('file:./prisma/dev.db');
+    expect(o.DATABASE_URL).toBe('file:./db/dev.db');
     expect(o.DATABASE_PROVIDER).toBeUndefined();
     expect(o.BETTER_AUTH_SECRET).toMatch(/^[0-9a-f]{64}$/);
     expect(o.HEALTH_TOKEN).toMatch(/^[0-9a-f]{64}$/);
+    expect(o.QUEUE_DATABASE_PATH).toBe('./db/queue.db');
+  });
+
+  it('keeps the SQLite files in prisma/ for older shops', () => {
+    const o = defaultEnvOverrides('local', { dataDir: 'prisma' });
+    expect(o.DATABASE_URL).toBe('file:./prisma/dev.db');
     expect(o.QUEUE_DATABASE_PATH).toBe('./prisma/queue.db');
   });
 
@@ -139,5 +146,14 @@ describe('writeEnvFile / readEnvExample', () => {
     const root = mkdtempSync(join(tmpdir(), 'env-min-'));
     expect(readEnvExample(root)).toMatch(/DATABASE_URL=/);
     expect(readEnvExample(root)).toMatch(/BETTER_AUTH_SECRET=/);
+  });
+
+  it('points the minimal template at the shop database folder', () => {
+    expect(readEnvExample(createFixtureShop({ orm: 'drizzle' }))).toMatch(
+      /^DATABASE_URL="file:\.\/db\/dev\.db"$/m
+    );
+    expect(readEnvExample(createFixtureShop())).toMatch(
+      /^DATABASE_URL="file:\.\/prisma\/dev\.db"$/m
+    );
   });
 });

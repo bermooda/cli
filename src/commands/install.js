@@ -22,6 +22,7 @@ import { setShopExtensions } from '../lib/extensions-settings.js';
 import { error, info, success } from '../lib/logger.js';
 import { getCliVersion } from '../lib/package-json.js';
 import { loadShopEnv, npm } from '../lib/process.js';
+import { shopDataDir } from '../lib/project.js';
 import {
   passwordOrFail,
   selectOrDefault,
@@ -247,10 +248,12 @@ export async function installCommand(args = {}) {
     process.exit(EXIT.USER);
   }
 
+  const dataDir = shopDataDir(targetDir);
   const overrides = defaultEnvOverrides(mode, {
     databaseUrl:
-      databaseUrl ?? (db === 'sqlite' ? 'file:./prisma/dev.db' : undefined),
+      databaseUrl ?? (db === 'sqlite' ? `file:./${dataDir}/dev.db` : undefined),
     databaseProvider: db === 'postgresql' ? 'postgresql' : undefined,
+    dataDir,
   });
 
   // Optional integrations skipped when --yes

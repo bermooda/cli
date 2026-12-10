@@ -4,9 +4,12 @@ import { join } from 'node:path';
 import { EXIT } from './constants.js';
 import { error, info, success } from './logger.js';
 import { loadShopEnv, run } from './process.js';
+import { detectDatabaseLayout } from './project.js';
 
 /**
- * Sync prisma provider + generate + migrate deploy.
+ * Migrate the shop database: `npm run setup` (falling back to
+ * `npm run db:migrate`) on Drizzle shops, and on Prisma shops (bermooda 0.13
+ * and older) a provider sync, then generate + migrate deploy.
  * @param {string} shopRoot
  * @param {{ provider?: 'sqlite' | 'postgresql' }} [opts]
  */
@@ -27,6 +30,27 @@ export async function setupDatabase(shopRoot, opts = {}) {
       error('Failed to sync Prisma provider');
       process.exit(EXIT.DB);
     }
+  }
+
+  if (detectDatabaseLayout(shopRoot) === 'drizzle') {
+    info('Running database migrations…');
+    const setupCode = await run('npm', ['run', 'setup'], {
+      cwd: shopRoot,
+      env,
+    });
+    if (setupCode !== 0) {
+      // Fallback if the setup script is missing or fails before migrating
+      const mig = await run('npm', ['run', 'db:migrate'], {
+        cwd: shopRoot,
+        env,
+      });
+      if (mig !== 0) {
+        error('Database migration failed');
+        process.exit(EXIT.DB);
+      }
+    }
+    success('Database ready');
+    return;
   }
 
   info('Running prisma generate + migrate deploy…');
