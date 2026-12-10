@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.5.0](https://github.com/bermooda/cli/compare/v1.4.2...v1.5.0) (2026-12-08)
+
+
+### Features
+
+* support shops that run on the Remix v3 server ([76814e0](https://github.com/bermooda/cli/commit/76814e070ab8a049a80d7985d47bf037a7659a62))
+* warn about React themes and plugin UI that a 0.14 shop skips ([92e3af3](https://github.com/bermooda/cli/commit/92e3af381bd251f9484fc5717ea320916542ab52))
+* warn about React themes and plugin UI that a 0.14 shop skips ([75fa898](https://github.com/bermooda/cli/commit/75fa8984861d74569aa849d41ee0016af4721d1f))
+
+
+### Bug Fixes
+
+* skip nested node_modules and artifacts when copying a local app ([49ab416](https://github.com/bermooda/cli/commit/49ab416af0cc8ee0526912816352e80b698052c5))
+* **update:** copy app/ui and remove core files a release dropped ([3ee100f](https://github.com/bermooda/cli/commit/3ee100fadb707a1fe2fecabf7ace28870e58899d))
+* **update:** copy app/ui and remove core files a release dropped ([3536f5b](https://github.com/bermooda/cli/commit/3536f5b044c8c36541260d78be08a2f232d16008))
+
 ## [1.4.2](https://github.com/bermooda/cli/compare/v1.4.1...v1.4.2) (2026-10-10)
 
 
