@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.5.1](https://github.com/bermooda/cli/compare/v1.5.0...v1.5.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* recognize bermooda 0.14 shops, which use Drizzle instead of Prisma ([8c12e6f](https://github.com/bermooda/cli/commit/8c12e6fa7c60bd89e69bdbd116e5416dd7a33656))
+* recognize bermooda 0.14 shops, which use Drizzle instead of Prisma ([9b69772](https://github.com/bermooda/cli/commit/9b69772d4d8f6a4c964d87e27cf80b75c7c5822e))
+
 ## [1.5.0](https://github.com/bermooda/cli/compare/v1.4.2...v1.5.0) (2026-12-08)
 
 
