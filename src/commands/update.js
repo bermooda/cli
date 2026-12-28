@@ -17,6 +17,7 @@ import {
   REMIX_UPGRADE_GUIDE,
   remixUpgradeNotes,
 } from '../lib/remix-upgrade.js';
+import { ensureShopDotfiles } from '../lib/shop-files.js';
 import { mergeAppRelease } from '../lib/update-merge.js';
 
 /**
@@ -27,6 +28,11 @@ export async function updateCommand(args = {}) {
   const meta = readProjectMeta(shopRoot);
   /** @type {string | undefined} */
   const ref = args.ref ?? (await getLatestReleaseTag()) ?? undefined;
+  if (ref?.startsWith('-')) {
+    // git would read it as an option
+    error(`Invalid --ref "${ref}"`);
+    process.exit(EXIT.USER);
+  }
   const dryRun = Boolean(args.dryRun);
   const targetLabel = ref ?? `${APP_NPM_PACKAGE}@latest`;
 
@@ -97,6 +103,7 @@ export async function updateCommand(args = {}) {
     );
     try {
       const result = mergeAppRelease(shopRoot, extractDir, { sourceRef });
+      ensureShopDotfiles(shopRoot);
       success(
         `Tarball merge complete (${result.copied.length} paths, source ${sourceRef})`
       );

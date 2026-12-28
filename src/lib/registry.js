@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { DEFAULT_REGISTRY_URL, EXIT, SAFE_ID_RE } from './constants.js';
+import { API_TIMEOUT_MS } from './fetch.js';
 import { debug, error, warn } from './logger.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -41,6 +42,7 @@ export async function loadRegistry() {
     debug(`Fetching registry ${DEFAULT_REGISTRY_URL}`);
     const res = await fetch(DEFAULT_REGISTRY_URL, {
       headers: { 'User-Agent': '@bermooda/cli' },
+      signal: AbortSignal.timeout(API_TIMEOUT_MS),
     });
     if (!res.ok) {
       warn(`Registry unavailable (${res.status}); using builtin registry`);

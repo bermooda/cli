@@ -1,8 +1,13 @@
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
+  rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,6 +18,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   assertInside,
   detectPackageId,
+  extractTarball,
   installFromPath,
   listInstalled,
   validatePackageShape,
@@ -221,9 +227,106 @@ describe('installFromPath + listInstalled', () => {
     ).toThrow(/exit:1/);
   });
 
+  it('keeps the installed version when the new one cannot be copied', () => {
+    const shop = createFixtureShop();
+    const dest = join(shop, 'app', 'plugins', 'demo-plugin');
+    const install = (sourceDir) =>
+      installFromPath({
+        shopRoot: shop,
+        kind: 'plugin',
+        id: 'demo-plugin',
+        sourceDir,
+        replace: true,
+      });
+    const v1 = createFixturePlugin('demo-plugin');
+    writeFileSync(join(v1, 'marker.txt'), 'v1');
+    install(v1);
+
+    const v2 = createFixturePlugin('demo-plugin');
+    writeFileSync(join(v2, 'marker.txt'), 'v2');
+    execFileSync('mkfifo', [join(v2, 'zz-pipe')]);
+
+    expect(() => install(v2)).toThrow();
+    expect(readFileSync(join(dest, 'marker.txt'), 'utf8')).toBe('v1');
+    expect(readdirSync(join(shop, 'app', 'plugins'))).toEqual(['demo-plugin']);
+  });
+
+  it('copies links inside the package only, and no .git folder', () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const shop = createFixtureShop();
+    writeFileSync(join(shop, '.env'), 'SECRET=1\n');
+    const src = createFixturePlugin('links');
+    mkdirSync(join(src, '.git'));
+    mkdirSync(join(src, 'lib'));
+    writeFileSync(join(src, 'lib', 'a.js'), 'a');
+    symlinkSync('a.js', join(src, 'lib', 'b.js'));
+    symlinkSync(join(shop, '.env'), join(src, 'absolute'));
+    symlinkSync('../../../../.env', join(src, 'lib', 'relative'));
+    symlinkSync('..', join(src, 'parent'));
+
+    const { destRoot } = installFromPath({
+      shopRoot: shop,
+      kind: 'plugin',
+      id: 'links',
+      sourceDir: src,
+    });
+    rmSync(src, { recursive: true });
+
+    expect(readFileSync(join(destRoot, 'lib', 'b.js'), 'utf8')).toBe('a');
+    expect(readdirSync(join(destRoot, 'lib')).sort()).toEqual(['a.js', 'b.js']);
+    expect(readdirSync(destRoot).sort()).toEqual([
+      'index.server.js',
+      'lib',
+      'manifest.js',
+      'package.json',
+    ]);
+    expect(warnSpy).toHaveBeenCalledTimes(3);
+    warnSpy.mockRestore();
+  });
+
   it('lists themes from filesystem', () => {
     const shop = createFixtureShop();
     const themes = listInstalled(shop, 'theme');
     expect(themes.map((t) => t.id)).toContain('default');
+  });
+});
+
+describe('extractTarball', () => {
+  /** A packed plugin, and an empty directory to unpack it in. */
+  function fixtureTarball() {
+    const dir = mkdtempSync(join(tmpdir(), 'tarball-'));
+    const file = join(dir, 'plugin.tgz');
+    const source = createFixturePlugin('packed');
+    execFileSync('tar', ['-czf', file, '-C', source, '.']);
+    return { file, out: join(dir, 'out') };
+  }
+
+  const sri = (/** @type {string} */ algorithm, /** @type {Buffer} */ data) =>
+    `${algorithm}-${createHash(algorithm).update(data).digest('base64')}`;
+
+  it('accepts a tarball with the listed checksum', async () => {
+    const { file, out } = fixtureTarball();
+    const integrity = sri('sha512', readFileSync(file));
+    const dir = await extractTarball(file, out, { integrity });
+    expect(existsSync(join(dir, 'manifest.js'))).toBe(true);
+  });
+
+  it.each([
+    ['another file', () => sri('sha512', Buffer.from('other'))],
+    [
+      'a weaker match beside a stronger mismatch',
+      (/** @type {Buffer} */ data) =>
+        `${sri('sha256', data)} ${sri('sha512', Buffer.from('other'))}`,
+    ],
+    ['an unknown algorithm', () => 'md5-abc'],
+  ])('refuses the checksum of %s before unpacking', async (_name, make) => {
+    const { file, out } = fixtureTarball();
+    await expect(
+      extractTarball(file, out, { integrity: make(readFileSync(file)) })
+    ).rejects.toMatchObject({
+      message: expect.stringMatching(/checksum/),
+      exitCode: 2,
+    });
+    expect(readdirSync(out)).toEqual([]);
   });
 });

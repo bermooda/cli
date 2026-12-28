@@ -1,20 +1,13 @@
-import {
-  cpSync,
-  createWriteStream,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  rmSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { cpSync, existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
 
 import { APP_NPM_PACKAGE, APP_REPO, APP_REPO_SLUG, EXIT } from './constants.js';
+import { API_TIMEOUT_MS, downloadFile } from './fetch.js';
+import { extractTarball } from './fs-install.js';
 import { debug, error, info } from './logger.js';
 import { downloadNpmPackage, exitFromNpmError } from './npm-pack.js';
 import { run } from './process.js';
+import { makeTempDir, removeTempDir } from './temp.js';
 
 /**
  * Resolve latest release tag for the app, or null.
@@ -28,6 +21,7 @@ export async function getLatestReleaseTag() {
         'Accept': 'application/vnd.github+json',
         'User-Agent': '@bermooda/cli',
       },
+      signal: AbortSignal.timeout(API_TIMEOUT_MS),
     });
     if (!res.ok) return null;
     const data = await res.json();
@@ -122,8 +116,7 @@ export async function downloadAppFromNpm(targetDir, version = 'latest') {
   }
 
   try {
-    mkdirSync(targetDir, { recursive: true });
-    cpSync(packed.sourceDir, targetDir, { recursive: true });
+    copyDownloadedApp(packed.sourceDir, targetDir);
     const resolved =
       typeof packed.packageJson?.version === 'string'
         ? packed.packageJson.version
@@ -133,7 +126,7 @@ export async function downloadAppFromNpm(targetDir, version = 'latest') {
       method: 'npm',
     };
   } finally {
-    rmSync(packed.cleanup, { recursive: true, force: true });
+    removeTempDir(packed.cleanup);
   }
 }
 
@@ -143,17 +136,31 @@ export async function downloadAppFromNpm(targetDir, version = 'latest') {
  * @returns {Promise<{ extractDir: string, sourceRef: string, method: 'git' | 'tarball' | 'npm', cleanup: () => void }>}
  */
 export async function downloadAppToTemp({ ref } = {}) {
-  const extractDir = join(tmpdir(), `bermooda-update-${Date.now()}`);
-  mkdirSync(extractDir, { recursive: true });
+  const tmp = makeTempDir('update');
+  const extractDir = join(tmp, 'app');
   const result = await downloadApp({ targetDir: extractDir, ref });
   return {
     extractDir,
     sourceRef: result.sourceRef,
     method: result.method,
-    cleanup: () => {
-      rmSync(extractDir, { recursive: true, force: true });
-    },
+    cleanup: () => removeTempDir(tmp),
   };
+}
+
+/**
+ * Copy a complete download into the target. Files already there stay (`install
+ * --force`), and so does a git repository of their own.
+ * @param {string} sourceDir
+ * @param {string} targetDir
+ */
+function copyDownloadedApp(sourceDir, targetDir) {
+  const gitDir = join(sourceDir, '.git');
+  const keepGit = existsSync(join(targetDir, '.git'));
+  cpSync(sourceDir, targetDir, {
+    recursive: true,
+    verbatimSymlinks: true,
+    filter: (src) => !(keepGit && src === gitDir),
+  });
 }
 
 /**
@@ -178,10 +185,11 @@ export async function downloadApp({ targetDir, ref, source }) {
 
   const resolvedRef = ref;
 
-  mkdirSync(targetDir, { recursive: true });
+  const tmp = makeTempDir('app');
 
   if (await hasGit()) {
     info(`Cloning ${APP_REPO_SLUG}@${resolvedRef}…`);
+    const cloneDir = join(tmp, 'clone');
     const code = await run('git', [
       'clone',
       '--depth',
@@ -189,16 +197,14 @@ export async function downloadApp({ targetDir, ref, source }) {
       '--branch',
       resolvedRef,
       APP_REPO,
-      targetDir,
+      cloneDir,
     ]);
     if (code === 0) {
+      copyDownloadedApp(cloneDir, targetDir);
+      removeTempDir(tmp);
       return { sourceRef: resolvedRef, method: 'git' };
     }
     debug(`git clone --branch ${resolvedRef} failed; trying tarball`);
-    if (existsSync(join(targetDir, '.git')) || readdirSync(targetDir).length) {
-      rmSync(targetDir, { recursive: true, force: true });
-      mkdirSync(targetDir, { recursive: true });
-    }
   }
 
   // Prefer tags path when ref looks like a version; else heads
@@ -211,37 +217,18 @@ export async function downloadApp({ targetDir, ref, source }) {
   for (const archivePath of archiveCandidates) {
     const tarballUrl = `https://github.com/${APP_REPO_SLUG}/archive/${archivePath}.tar.gz`;
     info(`Downloading ${tarballUrl}…`);
-    const res = await fetch(tarballUrl, {
-      headers: { 'User-Agent': '@bermooda/cli' },
-      redirect: 'follow',
-    });
-    lastStatus = res.status;
-    if (!res.ok) continue;
+    const tarball = join(tmp, 'app.tar.gz');
+    const { ok, status } = await downloadFile(tarballUrl, tarball);
+    lastStatus = status;
+    if (!ok) continue;
 
-    const tmpTar = join(tmpdir(), `bermooda-app-${Date.now()}.tar.gz`);
-    if (!res.body) {
-      error('Empty response body from GitHub');
-      process.exit(EXIT.NETWORK);
-    }
-    await pipeline(Readable.fromWeb(res.body), createWriteStream(tmpTar));
-
-    const extractParent = join(tmpdir(), `bermooda-extract-${Date.now()}`);
-    mkdirSync(extractParent, { recursive: true });
-    const tarCode = await run('tar', ['-xzf', tmpTar, '-C', extractParent]);
-    rmSync(tmpTar, { force: true });
-    if (tarCode !== 0) {
-      error('Failed to extract app tarball (is `tar` available?)');
-      process.exit(EXIT.NETWORK);
-    }
-
-    const entries = readdirSync(extractParent);
-    if (entries.length !== 1) {
+    const unpacked = await extractTarball(tarball, join(tmp, 'extract'));
+    if (!existsSync(join(unpacked, 'package.json'))) {
       error('Unexpected tarball layout');
       process.exit(EXIT.NETWORK);
     }
-    const unpacked = join(extractParent, entries[0]);
-    cpSync(unpacked, targetDir, { recursive: true });
-    rmSync(extractParent, { recursive: true, force: true });
+    copyDownloadedApp(unpacked, targetDir);
+    removeTempDir(tmp);
     return { sourceRef: resolvedRef, method: 'tarball' };
   }
 

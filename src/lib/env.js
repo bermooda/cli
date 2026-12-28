@@ -1,5 +1,12 @@
 import { randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 
 import { EXIT } from './constants.js';
@@ -83,7 +90,8 @@ export function buildEnvFile(exampleText, overrides) {
 }
 
 /**
- * Write .env atomically.
+ * Write .env atomically. It holds secrets, so a new file is readable by its
+ * owner only; a file that is replaced keeps its permissions.
  * @param {string} shopRoot
  * @param {string} content
  * @param {{ force?: boolean }} [opts]
@@ -96,9 +104,16 @@ export function writeEnvFile(shopRoot, content, opts = {}) {
     );
     process.exit(EXIT.USER);
   }
+  const mode = existsSync(path) ? statSync(path).mode & 0o777 : 0o600;
   const tmp = join(shopRoot, `.env.${process.pid}.tmp`);
-  writeFileSync(tmp, content, 'utf8');
-  renameSync(tmp, path);
+  rmSync(tmp, { force: true });
+  try {
+    writeFileSync(tmp, content, { encoding: 'utf8', mode });
+    renameSync(tmp, path);
+  } catch (err) {
+    rmSync(tmp, { force: true });
+    throw err;
+  }
   success('Wrote .env');
 }
 

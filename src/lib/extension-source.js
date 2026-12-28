@@ -1,5 +1,4 @@
-import { existsSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 
 import { EXIT } from './constants.js';
@@ -9,6 +8,7 @@ import {
   detectPackageId,
   extractTarball,
   installFromPath,
+  undoInstall,
 } from './fs-install.js';
 import { error, info, warn } from './logger.js';
 import {
@@ -18,8 +18,9 @@ import {
   isNpmPackageName,
 } from './npm-pack.js';
 import { mergeDependencies, readPackageJson } from './package-json.js';
-import { npm, run } from './process.js';
+import { npm, readTextIfExists, run } from './process.js';
 import { loadRegistry, resolvePackageFromRegistry } from './registry.js';
+import { makeTempDir, removeTempDir } from './temp.js';
 
 /**
  * @typedef {{
@@ -53,30 +54,31 @@ export async function resolveExtensionSource(args) {
   }
 
   if (git) {
-    const tmp = join(tmpdir(), `bermooda-${kind}-git-${Date.now()}`);
+    const tmp = makeTempDir(`${kind}-git`);
+    const sourceDir = join(tmp, 'source');
     const [url, gitRef] = String(git).split('#');
     const gitArgs = ['clone', '--depth', '1'];
     if (gitRef) gitArgs.push('--branch', gitRef);
-    gitArgs.push(url, tmp);
+    gitArgs.push('--', url, sourceDir);
     const code = await run('git', gitArgs);
     if (code !== 0) {
       error(`git clone failed for ${kind}`);
       process.exit(EXIT.NETWORK);
     }
     return {
-      sourceDir: tmp,
-      id: name ?? detectPackageId(tmp, kind),
+      sourceDir,
+      id: name ?? detectPackageId(sourceDir, kind),
       cleanup: tmp,
     };
   }
 
   if (tarball) {
-    const extractParent = join(tmpdir(), `bermooda-${kind}-tar-${Date.now()}`);
-    const sourceDir = await extractTarball(tarball, extractParent);
+    const tmp = makeTempDir(`${kind}-tar`);
+    const sourceDir = await extractTarball(tarball, join(tmp, 'source'));
     return {
       sourceDir,
       id: name ?? detectPackageId(sourceDir, kind),
-      cleanup: extractParent,
+      cleanup: tmp,
     };
   }
 
@@ -106,35 +108,14 @@ export async function resolveExtensionSource(args) {
       const registryVersion = hasEmbeddedVersion(name)
         ? embeddedVersion(name)
         : version;
+      let entry;
       try {
-        const registry = await loadRegistry();
-        const {
-          pkg,
-          version: ver,
-          meta,
-        } = resolvePackageFromRegistry(
-          registry,
+        entry = resolvePackageFromRegistry(
+          await loadRegistry(),
           kind,
           registryName,
           registryVersion
         );
-        if (!meta.tarball) {
-          error(`Registry entry for ${pkg.id}@${ver} has no tarball URL`);
-          process.exit(EXIT.USER);
-        }
-        info(
-          `npm package "${spec}" not found; installing from bermooda registry`
-        );
-        const extractParent = join(
-          tmpdir(),
-          `bermooda-${kind}-reg-${Date.now()}`
-        );
-        const sourceDir = await extractTarball(meta.tarball, extractParent);
-        return {
-          sourceDir,
-          id: pkg.id,
-          cleanup: extractParent,
-        };
       } catch {
         error(/** @type {Error} */ (npmErr).message);
         error(
@@ -143,6 +124,26 @@ export async function resolveExtensionSource(args) {
         );
         process.exit(/** @type {any} */ (npmErr).exitCode ?? EXIT.NETWORK);
       }
+
+      const { pkg, version: ver, meta } = entry;
+      if (!meta.tarball) {
+        error(`Registry entry for ${pkg.id}@${ver} has no tarball URL`);
+        process.exit(EXIT.USER);
+      }
+      info(
+        `npm package "${spec}" not found; installing from bermooda registry`
+      );
+      const tmp = makeTempDir(`${kind}-registry`);
+      const sourceDir = await extractTarball(
+        meta.tarball,
+        join(tmp, 'source'),
+        { integrity: meta.integrity }
+      );
+      return {
+        sourceDir,
+        id: pkg.id,
+        cleanup: tmp,
+      };
     }
   }
 
@@ -178,6 +179,9 @@ function embeddedVersion(name) {
 
 /**
  * Install a resolved extension into the shop and install its dependencies.
+ * When a dependency install fails, the shop gets its previous state back: the
+ * version that was replaced (or no folder), and its own package.json and
+ * lockfile.
  * @param {{
  *   shopRoot: string,
  *   kind: 'plugin' | 'theme',
@@ -214,36 +218,65 @@ export async function installExtension(opts) {
     });
     if (contractMessage) warn(contractMessage);
 
-    const destRoot = installFromPath({
+    const { destRoot, backup } = installFromPath({
       shopRoot,
       kind,
       id,
       sourceDir,
       replace,
     });
+    const restoreManifests = snapshotFiles([
+      join(shopRoot, 'package.json'),
+      join(shopRoot, 'package-lock.json'),
+    ]);
 
-    // Peer / bermooda.dependencies → shop root (shared with the app)
-    if (!skipShopDeps) {
-      await mergeExtensionDependencies(shopRoot, destRoot);
-    }
+    try {
+      // Peer / bermooda.dependencies → shop root (shared with the app)
+      if (!skipShopDeps) {
+        await mergeExtensionDependencies(shopRoot, destRoot);
+      }
 
-    // Extension-owned dependencies → app/plugins|themes/<id>/node_modules
-    if (!skipLocalDeps) {
-      await installExtensionLocalDependencies(destRoot);
+      // Extension-owned dependencies → app/plugins|themes/<id>/node_modules
+      if (!skipLocalDeps) {
+        await installExtensionLocalDependencies(destRoot);
+      }
+    } catch (err) {
+      undoInstall(destRoot, backup);
+      restoreManifests();
+      warn(
+        backup
+          ? `Restored the previous version of ${kind} "${id}"`
+          : `Removed ${kind} "${id}" again`
+      );
+      throw err;
     }
 
     return id;
   } finally {
-    if (cleanup && existsSync(cleanup)) {
-      rmSync(cleanup, { recursive: true, force: true });
-    }
+    if (cleanup) removeTempDir(cleanup);
   }
+}
+
+/**
+ * Remember the contents of files.
+ * @param {string[]} paths
+ * @returns {() => void} puts them back, and deletes files that did not exist
+ */
+function snapshotFiles(paths) {
+  const before = paths.map((path) => ({ path, text: readTextIfExists(path) }));
+  return () => {
+    for (const { path, text } of before) {
+      if (text === null) rmSync(path, { force: true });
+      else writeFileSync(path, text, 'utf8');
+    }
+  };
 }
 
 /**
  * Merge peerDependencies and bermooda.dependencies into the shop, then npm install.
  * @param {string} shopRoot
  * @param {string} packageDir
+ * @throws {Error} with `exitCode` when npm install fails
  */
 export async function mergeExtensionDependencies(shopRoot, packageDir) {
   const pkg = readPackageJson(packageDir);
@@ -263,8 +296,9 @@ export async function mergeExtensionDependencies(shopRoot, packageDir) {
   mergeDependencies(shopRoot, deps);
   const code = await npm(shopRoot, ['install']);
   if (code !== 0) {
-    error('npm install failed after merging extension dependencies');
-    process.exit(EXIT.DEPS);
+    throw dependencyError(
+      'npm install failed after merging extension dependencies'
+    );
   }
 }
 
@@ -304,6 +338,7 @@ export function extensionInstallScriptsAllowed(extensionDir, setting) {
  * extension directory (app/plugins|themes/<id>/node_modules). Skips npm
  * lifecycle scripts unless {@link extensionInstallScriptsAllowed}.
  * @param {string} extensionDir
+ * @throws {Error} with `exitCode` when npm install fails
  */
 export async function installExtensionLocalDependencies(extensionDir) {
   const pkg = readPackageJson(extensionDir);
@@ -329,7 +364,14 @@ export async function installExtensionLocalDependencies(extensionDir) {
     allowScripts ? ['install'] : ['install', '--ignore-scripts']
   );
   if (code !== 0) {
-    error(`npm install failed in ${extensionDir}`);
-    process.exit(EXIT.DEPS);
+    throw dependencyError(`npm install failed in ${extensionDir}`);
   }
+}
+
+/**
+ * An error that ends the CLI with the "dependency install" exit code.
+ * @param {string} message
+ */
+function dependencyError(message) {
+  return Object.assign(new Error(message), { exitCode: EXIT.DEPS });
 }

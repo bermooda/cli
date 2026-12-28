@@ -28,6 +28,7 @@ import {
   selectOrDefault,
   textOrDefault,
 } from '../lib/prompts.js';
+import { ensureShopDotfiles } from '../lib/shop-files.js';
 
 /** Default from-address used with --yes / non-interactive install. */
 export const DEFAULT_FROM_NO_REPLY = 'bermooda <noreply@example.com>';
@@ -131,6 +132,8 @@ export async function installCommand(args = {}) {
     source: sourcePath,
   });
   success(`App source ready (${method}, ref ${sourceRef})`);
+
+  if (method === 'npm') ensureShopDotfiles(targetDir);
 
   // Project marker
   mkdirSync(resolve(targetDir, '.bermooda'), { recursive: true });

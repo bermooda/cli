@@ -1,4 +1,14 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import {
+  chmodSync,
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,6 +21,7 @@ describe('mcpInit', () => {
   let exitSpy;
   let logSpy;
   let errorSpy;
+  let warnSpy;
   /** @type {string | undefined} */
   let savedApiKey;
 
@@ -22,6 +33,7 @@ describe('mcpInit', () => {
     });
     logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
     errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
   });
 
   afterEach(() => {
@@ -33,6 +45,7 @@ describe('mcpInit', () => {
     exitSpy.mockRestore();
     logSpy.mockRestore();
     errorSpy.mockRestore();
+    warnSpy.mockRestore();
   });
 
   it('writes MCP config from shop .env', async () => {
@@ -49,7 +62,7 @@ describe('mcpInit', () => {
     );
     expect(config.mcpServers.bermooda).toEqual({
       command: 'npx',
-      args: ['-y', 'bermooda-mcp'],
+      args: ['-y', '@bermooda/mcp'],
       env: {
         BERMOODA_URL: 'https://shop.example',
         BERMOODA_API_KEY: 'berm_from_env',
@@ -105,6 +118,9 @@ describe('mcpInit', () => {
     const config = JSON.parse(
       readFileSync(join(shop, '.cursor', 'mcp.json'), 'utf8')
     );
+    // An entry written by an older CLI is corrected, and the user is told
+    expect(config.mcpServers.bermooda.args).toEqual(['-y', '@bermooda/mcp']);
+    expect(warnSpy.mock.calls.flat().join(' ')).toMatch(/wrong npm package/);
     expect(config.mcpServers.other).toEqual({
       command: 'node',
       args: ['other.js'],
@@ -113,6 +129,74 @@ describe('mcpInit', () => {
       BERMOODA_URL: 'http://localhost:3000',
       BERMOODA_API_KEY: 'berm_merge',
     });
+  });
+
+  it('makes the config readable by its owner only', async () => {
+    const shop = createFixtureShop();
+    const path = join(shop, '.cursor', 'mcp.json');
+    writeFileSync(join(shop, '.env'), 'BERMOODA_API_KEY=berm_mode\n');
+
+    await mcpInit({ cwd: shop });
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+
+    // Also a file that was there before with open permissions
+    chmodSync(path, 0o644);
+    await mcpInit({ cwd: shop });
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  it('has git ignore the config without changing a tracked file', async () => {
+    const repo = mkdtempSync(join(tmpdir(), 'mono [1]-'));
+    const shop = join(repo, 'shops', 'one');
+    cpSync(createFixtureShop(), shop, { recursive: true });
+    writeFileSync(join(shop, '.gitignore'), '.env\n');
+    writeFileSync(join(shop, '.env'), 'BERMOODA_API_KEY=berm_git\n');
+    const git = (...args) =>
+      execFileSync('git', args, { cwd: repo, encoding: 'utf8' });
+    git('init', '-q');
+
+    await mcpInit({ cwd: shop });
+    await mcpInit({ cwd: shop });
+
+    git('add', '-A');
+    expect(git('ls-files')).not.toContain('mcp.json');
+    expect(git('ls-files')).toContain('shops/one/package.json');
+    expect(readFileSync(join(shop, '.gitignore'), 'utf8')).toBe('.env\n');
+    const exclude = readFileSync(join(repo, '.git/info/exclude'), 'utf8');
+    expect(exclude.match(/mcp\.json/g)).toHaveLength(1);
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  it('warns when git already tracks the config', async () => {
+    const shop = createFixtureShop();
+    mkdirSync(join(shop, '.cursor'), { recursive: true });
+    writeFileSync(join(shop, '.cursor', 'mcp.json'), '{}');
+    execFileSync('git', ['init', '-q'], { cwd: shop });
+    execFileSync('git', ['add', '.cursor/mcp.json'], { cwd: shop });
+
+    await mcpInit({ cwd: shop, key: 'berm_tracked' });
+
+    const warning = warnSpy.mock.calls.flat().join(' ');
+    expect(warning).toMatch(/git rm --cached .cursor\/mcp.json/);
+    expect(warning).not.toContain('berm_tracked');
+  });
+
+  it('adds the config to .gitignore in a shop without git', async () => {
+    const shop = createFixtureShop();
+    await mcpInit({ cwd: shop, key: 'berm_x' });
+    execFileSync('git', ['init', '-q'], { cwd: shop });
+    execFileSync('git', ['add', '-A'], { cwd: shop });
+    const tracked = execFileSync('git', ['ls-files'], { cwd: shop });
+    expect(String(tracked)).not.toContain('mcp.json');
+
+    const other = createFixtureShop();
+    writeFileSync(join(other, '.gitignore'), 'node_modules');
+    await mcpInit({ cwd: other, key: 'berm_x' });
+    await mcpInit({ cwd: other, key: 'berm_x' });
+    expect(readFileSync(join(other, '.gitignore'), 'utf8')).toBe(
+      'node_modules\n/.cursor/mcp.json\n'
+    );
   });
 
   it('exits when no API key is available', async () => {

@@ -7,7 +7,7 @@ import {
   resolveExtensionSource,
 } from '../../lib/extension-source.js';
 import { setShopExtensions } from '../../lib/extensions-settings.js';
-import { listInstalled } from '../../lib/fs-install.js';
+import { findInstalled, listInstalled } from '../../lib/fs-install.js';
 import { error, success } from '../../lib/logger.js';
 import { assertInShop } from '../../lib/project.js';
 
@@ -96,8 +96,8 @@ export async function themeRemove(args) {
     error('Refusing to remove the default theme');
     process.exit(EXIT.USER);
   }
-  const dest = join(shopRoot, 'app', 'themes', id);
-  if (!existsSync(dest)) {
+  const dest = findInstalled(shopRoot, 'theme', id);
+  if (!dest) {
     error(`Theme not found: ${id}`);
     process.exit(EXIT.USER);
   }

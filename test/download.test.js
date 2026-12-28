@@ -113,3 +113,60 @@ describe('downloadApp default source', () => {
     expect(existsSync(npmRoot)).toBe(false);
   });
 });
+
+describe('downloadApp with --ref', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  /** A non-empty install target (`install --force`) with its own git repo. */
+  function fixtureTarget() {
+    const target = mkdtempSync(join(tmpdir(), 'dst-ref-'));
+    writeFileSync(join(target, '.env'), 'SECRET=1');
+    mkdirSync(join(target, '.git'));
+    writeFileSync(join(target, '.git', 'HEAD'), 'mine');
+    return target;
+  }
+
+  it('keeps existing files when the clone and the download fail', async () => {
+    const processMod = await import('../src/lib/process.js');
+    vi.spyOn(processMod, 'run').mockImplementation(async (_cmd, args) =>
+      args[0] === '--version' ? 0 : 128
+    );
+    vi.stubGlobal('fetch', async () => new Response('', { status: 404 }));
+    vi.spyOn(process, 'exit').mockImplementation((code) => {
+      throw new Error(`exit:${code}`);
+    });
+    const target = fixtureTarget();
+
+    await expect(downloadApp({ targetDir: target, ref: 'v0' })).rejects.toThrow(
+      'exit:2'
+    );
+
+    expect(readFileSync(join(target, '.env'), 'utf8')).toBe('SECRET=1');
+  });
+
+  it('copies a clone over existing files, but not over their git repo', async () => {
+    const processMod = await import('../src/lib/process.js');
+    vi.spyOn(processMod, 'run').mockImplementation(async (_cmd, args) => {
+      if (args[0] !== 'clone') return 0;
+      const dir = args.at(-1);
+      mkdirSync(join(dir, '.git'), { recursive: true });
+      writeFileSync(join(dir, '.git', 'HEAD'), 'cloned');
+      writeFileSync(join(dir, 'package.json'), '{}');
+      return 0;
+    });
+
+    const target = fixtureTarget();
+    const result = await downloadApp({ targetDir: target, ref: 'v1' });
+    expect(result).toEqual({ sourceRef: 'v1', method: 'git' });
+    expect(existsSync(join(target, 'package.json'))).toBe(true);
+    expect(existsSync(join(target, '.env'))).toBe(true);
+    expect(readFileSync(join(target, '.git', 'HEAD'), 'utf8')).toBe('mine');
+
+    const empty = mkdtempSync(join(tmpdir(), 'dst-ref-empty-'));
+    await downloadApp({ targetDir: empty, ref: 'v1' });
+    expect(readFileSync(join(empty, '.git', 'HEAD'), 'utf8')).toBe('cloned');
+  });
+});
