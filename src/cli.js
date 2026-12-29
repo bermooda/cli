@@ -61,7 +61,7 @@ function wrap(fn) {
       await fn(args);
     } catch (err) {
       errorFrom(err);
-      process.exit(EXIT.USER);
+      process.exit(/** @type {any} */ (err)?.exitCode ?? EXIT.USER);
     }
   };
 }

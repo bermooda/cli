@@ -1,12 +1,15 @@
 import { EXIT } from '../../lib/constants.js';
-import { error, success } from '../../lib/logger.js';
+import { error, success, warn } from '../../lib/logger.js';
 import {
+  MCP_CONFIG_FILE,
+  MCP_PACKAGE,
   MCP_SERVER_NAME,
   resolveMcpApiKey,
   resolveMcpUrl,
   writeMcpConfig,
 } from '../../lib/mcp-config.js';
 import { assertInShop } from '../../lib/project.js';
+import { keepOutOfGit } from '../../lib/shop-files.js';
 
 /**
  * Write Cursor MCP config for the current shop.
@@ -26,9 +29,26 @@ export async function mcpInit(args = {}) {
     process.exit(EXIT.USER);
   }
 
-  const configPath = writeMcpConfig(shopRoot, url, apiKey, {
-    force: Boolean(args.force),
-  });
+  const { path: configPath, replacedOldPackage } = writeMcpConfig(
+    shopRoot,
+    url,
+    apiKey,
+    { force: Boolean(args.force) }
+  );
+  const { tracked } = await keepOutOfGit(shopRoot, MCP_CONFIG_FILE);
+
+  if (replacedOldPackage) {
+    warn(
+      `The previous config named the wrong npm package; it now runs ${MCP_PACKAGE}. ` +
+        'If you copied that server block elsewhere (e.g. Claude Desktop), replace it there too.'
+    );
+  }
+  if (tracked) {
+    warn(
+      `${MCP_CONFIG_FILE} holds an API key and git tracks it. Run \`git rm --cached ${MCP_CONFIG_FILE}\` ` +
+        'before you commit, and replace the key if it was ever pushed.'
+    );
+  }
 
   if (args.json) {
     console.log(

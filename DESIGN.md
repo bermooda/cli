@@ -234,7 +234,7 @@ Updates an existing shop’s **app** code to the latest version.
 
 1. Detect git remote and working tree cleanliness for core paths.
 2. **Git shops:** `git fetch` + fast-forward merge/pull of app default branch. Abort on dirty conflict-prone paths; allow dirty for `.env`, user plugins/themes, `prisma/*.db`.
-3. **Non-git shops:** download latest app tarball to temp; copy allowlisted core paths; never overwrite `.env`, `.bermooda/`, DB files, or user-installed plugins/themes not in the release. Delete the core paths a release dropped (`UPDATE_REMOVED_PATHS`: the React Router, React and Vite files of shops before 0.14) when the release no longer has them.
+3. **Non-git shops:** download latest app tarball to temp; copy allowlisted core paths; never overwrite `.env`, `.bermooda/`, DB files, or user-installed plugins/themes not in the release. Delete the core paths a release dropped (`UPDATE_REMOVED_PATHS`: the React Router, React and Vite files of shops before 0.14) when the release no longer has them. Keep the shop dependencies that installed extensions need (`peerDependencies`, `bermooda.dependencies`) in the new `package.json`.
 4. `npm install`
 5. Provider sync + `npm run setup`
 6. Optional: print GitHub release notes for the app
@@ -400,7 +400,9 @@ Mutating commands call `assertInShop` → exit 1 if not found.
 | 4    | Database migrate/bootstrap failure |
 | 130  | Interrupted (SIGINT)               |
 
-Atomic `.env` write (temp + rename). Zip-slip safe extracts. No password logging. HTTPS-only registry. Safe plugin/theme ids: `^[a-z0-9-]+$`.
+Atomic `.env` write (temp + rename), readable by its owner only, like `.cursor/mcp.json`. Zip-slip safe extracts; links that leave an extension are not copied. Registry tarballs are checked against `integrity` when listed. No password logging. HTTPS-only registry. Safe plugin/theme ids: `^[a-z0-9-]+$`.
+
+Downloads have time limits and go to private temp directories (`src/lib/temp.js`), deleted when the process ends. Extensions and app updates are copied next to their destination first and swapped in once complete; a failed dependency install restores the previous extension and the shop's manifests.
 
 ---
 

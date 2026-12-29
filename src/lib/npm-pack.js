@@ -1,5 +1,4 @@
-import { mkdirSync, readdirSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
 import { EXIT } from './constants.js';
@@ -7,6 +6,7 @@ import { extractTarball } from './fs-install.js';
 import { debug, error } from './logger.js';
 import { readPackageJson } from './package-json.js';
 import { runCapture } from './process.js';
+import { makeTempDir, removeTempDir } from './temp.js';
 
 /**
  * True when the specifier already embeds a version after the package name.
@@ -55,11 +55,20 @@ export function isNpmPackageName(name) {
   if (!n) return false;
   // Reject obvious path-like args (those should use --path)
   if (n.startsWith('.') || n.startsWith('/') || n.includes('\\')) return false;
+  // npm would read it as an option
+  if (n.startsWith('-')) return false;
   return true;
 }
 
 /**
  * Run `npm pack` and return the absolute path to the created tarball.
+ *
+ * It runs in the current directory, usually a shop, so that a registry or token
+ * in the shop's `.npmrc` applies. The shop's `allow-remote=root` must not: npm
+ * 11 fetches the tarball of any registry package by URL here and then refuses
+ * it (EALLOWREMOTE). `npm pack` downloads the one named package and none of its
+ * dependencies, so allowing it is safe. Package scripts stay off, as they do
+ * for extension dependencies.
  * @param {string} spec
  * @param {string} packDest
  * @returns {Promise<string>}
@@ -69,9 +78,12 @@ export async function npmPack(spec, packDest) {
   debug(`npm pack ${spec} → ${packDest}`);
   const { code, stdout, stderr } = await runCapture('npm', [
     'pack',
-    spec,
+    '--allow-remote=all',
+    '--ignore-scripts',
     '--pack-destination',
     packDest,
+    '--',
+    spec,
   ]);
   if (code !== 0) {
     const detail = (stderr || stdout || '').trim();
@@ -115,7 +127,7 @@ export async function npmPack(spec, packDest) {
  * @returns {Promise<{ sourceDir: string, cleanup: string, packageJson: object | null }>}
  */
 export async function downloadNpmPackage(spec) {
-  const root = join(tmpdir(), `bermooda-npm-${Date.now()}`);
+  const root = makeTempDir('npm');
   const packDest = join(root, 'pack');
   const extractParent = join(root, 'extract');
   mkdirSync(packDest, { recursive: true });
@@ -130,7 +142,7 @@ export async function downloadNpmPackage(spec) {
       packageJson: readPackageJson(sourceDir),
     };
   } catch (err) {
-    rmSync(root, { recursive: true, force: true });
+    removeTempDir(root);
     throw err;
   }
 }

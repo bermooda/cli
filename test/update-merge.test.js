@@ -1,7 +1,9 @@
+import { execFileSync } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   writeFileSync,
 } from 'node:fs';
@@ -249,6 +251,63 @@ describe('mergeAppRelease', () => {
     expect(existsSync(join(shop, 'app', 'themes', 'default', 'x.js'))).toBe(
       true
     );
+  });
+});
+
+describe('mergeAppRelease safety', () => {
+  it('leaves the shop alone when the release cannot be copied', () => {
+    const shop = mkdtempSync(join(tmpdir(), 'merge-fail-'));
+    const release = mkdtempSync(join(tmpdir(), 'merge-fail-rel-'));
+    mkdirSync(join(shop, 'app', 'core'), { recursive: true });
+    writeFileSync(join(shop, 'app', 'core', 'old.js'), 'old');
+    mkdirSync(join(release, 'app', 'core'), { recursive: true });
+    writeFileSync(join(release, 'app', 'core', 'new.js'), 'new');
+    // A path after app/core in the list that fs.cpSync refuses to copy
+    execFileSync('mkfifo', [join(release, 'server.js')]);
+
+    expect(() => mergeAppRelease(shop, release, { sourceRef: 'x' })).toThrow();
+
+    expect(readdirSync(join(shop, 'app', 'core'))).toEqual(['old.js']);
+    expect(readdirSync(join(shop, '.bermooda'))).toEqual([]);
+  });
+
+  it('keeps shop dependencies that installed extensions need', () => {
+    const shop = mkdtempSync(join(tmpdir(), 'merge-deps-'));
+    const release = mkdtempSync(join(tmpdir(), 'merge-deps-rel-'));
+    const plugin = join(shop, 'app', 'plugins', 'search');
+    mkdirSync(plugin, { recursive: true });
+    writeFileSync(
+      join(plugin, 'package.json'),
+      JSON.stringify({
+        peerDependencies: { 'remix': '^3.0.0', 'search-sdk': '^1.0.0' },
+        bermooda: { dependencies: { native: '^2.0.0', unmet: '1.0.0' } },
+      })
+    );
+    writeFileSync(
+      join(shop, 'package.json'),
+      JSON.stringify({
+        name: 'bermooda',
+        dependencies: {
+          'remix': '3.0.0',
+          'dropped-by-core': '1.0.0',
+          'search-sdk': '^1.0.0',
+          'native': '^2.0.0',
+        },
+      })
+    );
+    writeFileSync(
+      join(release, 'package.json'),
+      JSON.stringify({ name: 'bermooda', dependencies: { remix: '3.1.0' } })
+    );
+
+    mergeAppRelease(shop, release, { sourceRef: 'x' });
+
+    const pkg = JSON.parse(readFileSync(join(shop, 'package.json'), 'utf8'));
+    expect(pkg.dependencies).toEqual({
+      'remix': '3.1.0',
+      'search-sdk': '^1.0.0',
+      'native': '^2.0.0',
+    });
   });
 });
 

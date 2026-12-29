@@ -2,6 +2,7 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   rmSync,
   statSync,
@@ -10,10 +11,14 @@ import {
 } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 
-import { PROJECT_JSON } from './constants.js';
-import { assertInside } from './fs-install.js';
+import { BERMOODA_DIR, PROJECT_JSON } from './constants.js';
+import { assertInside, movePath } from './fs-install.js';
 import { debug, info, warn } from './logger.js';
-import { getCliVersion } from './package-json.js';
+import {
+  getCliVersion,
+  mergeDependencies,
+  readPackageJson,
+} from './package-json.js';
 
 /**
  * Core paths copied from a new app release into a non-git shop.
@@ -94,40 +99,35 @@ export const UPDATE_PRESERVE = [
 ];
 
 /**
+ * Merge a release into a shop. The release is first copied next to the shop's
+ * files, and only then swapped in: a copy that fails (disk full, a file that
+ * can't be read) leaves the shop as it was.
+ *
  * @param {string} shopRoot
  * @param {string} releaseRoot
  * @param {{ sourceRef: string, dryRun?: boolean }} opts
  * @returns {{ copied: string[], skipped: string[], removed: string[], preservedPlugins: string[], preservedThemes: string[] }}
  */
 export function mergeAppRelease(shopRoot, releaseRoot, opts) {
-  const copied = [];
-  const skipped = [];
-  const removed = [];
   const dryRun = Boolean(opts.dryRun);
+  const copied = UPDATE_CORE_PATHS.filter((rel) =>
+    existsSync(join(releaseRoot, rel))
+  );
+  const skipped = UPDATE_CORE_PATHS.filter((rel) => !copied.includes(rel));
+  const removed = [];
 
-  for (const rel of UPDATE_CORE_PATHS) {
-    const from = join(releaseRoot, rel);
-    const to = join(shopRoot, rel);
-    if (!existsSync(from)) {
-      skipped.push(rel);
-      continue;
-    }
-    assertInside(shopRoot, to);
-    if (!dryRun) {
-      if (statSync(from).isDirectory()) {
-        // Replace directory contents for core trees
-        if (existsSync(to)) {
-          rmSync(to, { recursive: true, force: true });
-        }
-        mkdirSync(dirname(to), { recursive: true });
-        cpSync(from, to, { recursive: true });
-      } else {
-        mkdirSync(dirname(to), { recursive: true });
-        cpSync(from, to);
-      }
-    }
-    copied.push(rel);
-    debug(`merge: ${rel}`);
+  // Bundled plugins/themes are replaced; user-only packages stay
+  const plugins = compareExtensionDirs(shopRoot, releaseRoot, 'app/plugins');
+  const themes = compareExtensionDirs(shopRoot, releaseRoot, 'app/themes');
+
+  if (!dryRun) {
+    const shopPkg = readPackageJson(shopRoot);
+    replacePaths(shopRoot, releaseRoot, [
+      ...copied,
+      ...plugins.bundled,
+      ...themes.bundled,
+    ]);
+    keepExtensionDependencies(shopRoot, shopPkg?.dependencies ?? {});
   }
 
   for (const rel of UPDATE_REMOVED_PATHS) {
@@ -139,66 +139,101 @@ export function mergeAppRelease(shopRoot, releaseRoot, opts) {
     debug(`remove: ${rel}`);
   }
 
-  // Merge bundled plugins/themes without deleting user-only packages
-  const preservedPlugins = mergeExtensionDir(
-    shopRoot,
-    releaseRoot,
-    'app/plugins',
-    dryRun
-  );
-  const preservedThemes = mergeExtensionDir(
-    shopRoot,
-    releaseRoot,
-    'app/themes',
-    dryRun
-  );
-
   // Never touch the SQLite files under db/ or prisma/
   if (!dryRun) {
     updateProjectMeta(shopRoot, opts.sourceRef);
   }
 
   info(
-    `Merged ${copied.length} core path(s); removed ${removed.length}; preserved plugins=[${preservedPlugins.join(', ') || 'none'}] themes=[${preservedThemes.join(', ') || 'none'}]`
+    `Merged ${copied.length} core path(s); removed ${removed.length}; preserved plugins=[${plugins.preserved.join(', ') || 'none'}] themes=[${themes.preserved.join(', ') || 'none'}]`
   );
 
-  return { copied, skipped, removed, preservedPlugins, preservedThemes };
+  return {
+    copied,
+    skipped,
+    removed,
+    preservedPlugins: plugins.preserved,
+    preservedThemes: themes.preserved,
+  };
 }
 
 /**
- * Copy packages present in the release; leave shop-only packages alone.
+ * Replace paths of the shop with the release's.
+ * @param {string} shopRoot
+ * @param {string} releaseRoot
+ * @param {string[]} paths Relative paths that exist in the release
+ */
+function replacePaths(shopRoot, releaseRoot, paths) {
+  mkdirSync(join(shopRoot, BERMOODA_DIR), { recursive: true });
+  const staging = mkdtempSync(join(shopRoot, BERMOODA_DIR, 'update-'));
+  try {
+    for (const rel of paths) {
+      assertInside(shopRoot, join(shopRoot, rel));
+      cpSync(join(releaseRoot, rel), join(staging, rel), {
+        recursive: true,
+        verbatimSymlinks: true,
+      });
+    }
+    for (const rel of paths) {
+      const to = join(shopRoot, rel);
+      rmSync(to, { recursive: true, force: true });
+      movePath(join(staging, rel), to);
+      debug(`merge: ${rel}`);
+    }
+  } finally {
+    rmSync(staging, { recursive: true, force: true });
+  }
+}
+
+/**
+ * `plugin add` and `theme add` put the packages an extension needs from the
+ * shop into the shop's package.json. The release brings its own package.json,
+ * so add the ones that installed extensions still need, or `npm install` would
+ * remove them.
+ * @param {string} shopRoot
+ * @param {Record<string, string>} previous Dependencies before the update
+ */
+function keepExtensionDependencies(shopRoot, previous) {
+  const current = readPackageJson(shopRoot)?.dependencies ?? {};
+  /** @type {Record<string, string>} */
+  const missing = {};
+  for (const relDir of ['app/plugins', 'app/themes']) {
+    for (const id of listDirNames(join(shopRoot, relDir))) {
+      const pkg = readPackageJson(join(shopRoot, relDir, id));
+      const needed = {
+        ...pkg?.peerDependencies,
+        ...pkg?.bermooda?.dependencies,
+      };
+      for (const name of Object.keys(needed)) {
+        if (previous[name] && !current[name]) missing[name] = previous[name];
+      }
+    }
+  }
+  const names = Object.keys(missing);
+  if (names.length === 0) return;
+  mergeDependencies(shopRoot, missing);
+  info(`Kept dependencies of installed extensions: ${names.join(', ')}`);
+}
+
+/**
+ * Compare the packages in the release and in the shop.
  * @param {string} shopRoot
  * @param {string} releaseRoot
  * @param {string} relDir e.g. app/plugins
- * @param {boolean} dryRun
- * @returns {string[]} ids that exist only in the shop (preserved)
+ * @returns {{ bundled: string[], preserved: string[] }} relative paths of the
+ *   packages in the release, and ids that exist only in the shop
  */
-function mergeExtensionDir(shopRoot, releaseRoot, relDir, dryRun) {
-  const releaseDir = join(releaseRoot, relDir);
-  const shopDir = join(shopRoot, relDir);
-  const releaseIds = listDirNames(releaseDir);
-  const shopIds = listDirNames(shopDir);
-  const preserved = shopIds.filter((id) => !releaseIds.includes(id));
-
-  for (const id of releaseIds) {
-    const from = join(releaseDir, id);
-    const to = join(shopDir, id);
-    assertInside(shopRoot, to);
-    if (!dryRun) {
-      if (existsSync(to)) {
-        rmSync(to, { recursive: true, force: true });
-      }
-      mkdirSync(shopDir, { recursive: true });
-      cpSync(from, to, { recursive: true });
-    }
-  }
-
+function compareExtensionDirs(shopRoot, releaseRoot, relDir) {
+  const releaseIds = listDirNames(join(releaseRoot, relDir));
+  const preserved = listDirNames(join(shopRoot, relDir)).filter(
+    (id) => !releaseIds.includes(id)
+  );
   if (preserved.length) {
     warn(
       `Preserved shop-only packages under ${relDir}: ${preserved.join(', ')}`
     );
   }
-  return preserved;
+  return { bundled: releaseIds.map((id) => `${relDir}/${id}`), preserved };
 }
 
 /**

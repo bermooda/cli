@@ -1,4 +1,10 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 
 import {
@@ -19,6 +25,12 @@ export const MCP_CONFIG_FILE = `${MCP_CONFIG_DIR}/mcp.json`;
 
 /** MCP server name written into mcp.json. */
 export const MCP_SERVER_NAME = 'bermooda';
+
+/** npm package of the MCP server (stdio). */
+export const MCP_PACKAGE = '@bermooda/mcp';
+
+/** Package name that CLI 1.5 and older wrote into mcp.json. */
+const OLD_MCP_PACKAGE = 'bermooda-mcp';
 
 /**
  * Resolve shop URL for MCP: CLI flag > shop .env > default.
@@ -60,12 +72,23 @@ export function resolveMcpApiKey(shopRoot, cliKey) {
 export function buildMcpServerEntry(url, apiKey) {
   return {
     command: 'npx',
-    args: ['-y', 'bermooda-mcp'],
+    args: ['-y', MCP_PACKAGE],
     env: {
       BERMOODA_URL: url,
       BERMOODA_API_KEY: apiKey,
     },
   };
+}
+
+/**
+ * Whether a config has the server entry of an older CLI, with a package name
+ * that is not the published one.
+ * @param {Record<string, any>} config
+ * @returns {boolean}
+ */
+export function hasOldMcpPackage(config) {
+  const args = config.mcpServers?.[MCP_SERVER_NAME]?.args;
+  return Array.isArray(args) && args.includes(OLD_MCP_PACKAGE);
 }
 
 /**
@@ -125,11 +148,13 @@ export function readExistingMcpConfig(configPath, opts = {}) {
 
 /**
  * Write `.cursor/mcp.json` with bermooda server config (merge when possible).
+ * The file holds an admin API key, so only its owner can read it.
  * @param {string} shopRoot
  * @param {string} url
  * @param {string} apiKey
  * @param {{ force?: boolean }} [opts]
- * @returns {string} absolute path to written config
+ * @returns {{ path: string, replacedOldPackage: boolean }} absolute path to the
+ *   written config, and whether it had the entry of an older CLI
  */
 export function writeMcpConfig(shopRoot, url, apiKey, opts = {}) {
   const configPath = join(shopRoot, MCP_CONFIG_FILE);
@@ -140,6 +165,10 @@ export function writeMcpConfig(shopRoot, url, apiKey, opts = {}) {
   const bermoodaEntry = buildMcpServerEntry(url, apiKey);
   const merged = mergeMcpConfig(existing, bermoodaEntry);
 
-  writeFileSync(configPath, `${JSON.stringify(merged, null, 2)}\n`, 'utf8');
-  return configPath;
+  if (existsSync(configPath)) chmodSync(configPath, 0o600);
+  writeFileSync(configPath, `${JSON.stringify(merged, null, 2)}\n`, {
+    encoding: 'utf8',
+    mode: 0o600,
+  });
+  return { path: configPath, replacedOldPackage: hasOldMcpPackage(existing) };
 }

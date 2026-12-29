@@ -55,6 +55,7 @@ describe('npm specifier helpers', () => {
     expect(isNpmPackageName('./local')).toBe(false);
     expect(isNpmPackageName('/abs/path')).toBe(false);
     expect(isNpmPackageName('')).toBe(false);
+    expect(isNpmPackageName('--registry=x')).toBe(false);
   });
 });
 
@@ -84,6 +85,31 @@ describe('npmPack + downloadNpmPackage (local package)', () => {
     const tarball = await npmPack(pkgDir, packDest);
     expect(tarball.endsWith('.tgz')).toBe(true);
     expect(readFileSync(tarball).length).toBeGreaterThan(0);
+  });
+
+  it('packs from a shop that limits remote packages, without scripts', async () => {
+    // Without the options, npm 11 refuses with EALLOWREMOTE in such a shop
+    const processMod = await import('../src/lib/process.js');
+    const spy = vi.spyOn(processMod, 'runCapture');
+    const pkgDir = createFixturePlugin('scripted');
+    writeFileSync(
+      join(pkgDir, 'package.json'),
+      JSON.stringify({
+        name: 'scripted',
+        version: '1.0.0',
+        scripts: { prepack: 'touch ran' },
+      })
+    );
+    const packDest = mkdtempSync(join(tmpdir(), 'npm-pack-dest-'));
+    cleanups.push(packDest, pkgDir);
+
+    await npmPack(pkgDir, packDest);
+
+    const [, args] = spy.mock.calls[0];
+    spy.mockRestore();
+    expect(args).toContain('--allow-remote=all');
+    expect(args.slice(-2)).toEqual(['--', pkgDir]);
+    expect(existsSync(join(pkgDir, 'ran'))).toBe(false);
   });
 
   it('downloads and extracts a local npm package path', async () => {
@@ -347,6 +373,101 @@ describe('resolveExtensionSource + installExtension', () => {
     );
     expect(shopPkg.dependencies?.zod).toBeUndefined();
     npmSpy.mockRestore();
+  });
+
+  describe('when a dependency install fails', () => {
+    /** A shop, and a plugin that needs a shop package and one of its own. */
+    function fixture() {
+      const shop = createFixtureShop();
+      const pkgDir = createFixturePlugin('needy');
+      writeFileSync(
+        join(pkgDir, 'package.json'),
+        JSON.stringify({
+          name: 'needy',
+          bermooda: { id: 'needy', engine: '>=0.0.0' },
+          dependencies: { 'is-odd': '3.0.0' },
+          peerDependencies: { zod: '^3.0.0' },
+        })
+      );
+      cleanups.push(shop, pkgDir);
+      return { shop, pkgDir, dest: join(shop, 'app', 'plugins', 'needy') };
+    }
+
+    /** npm works at the shop root and fails in the extension. */
+    async function failingNpm(shop) {
+      const processMod = await import('../src/lib/process.js');
+      return vi.spyOn(processMod, 'npm').mockImplementation(async (cwd) => {
+        if (cwd !== shop) return 1;
+        writeFileSync(join(shop, 'package-lock.json'), '{}');
+        return 0;
+      });
+    }
+
+    it('removes a new extension and restores the shop manifests', async () => {
+      const { shop, pkgDir, dest } = fixture();
+      const before = readFileSync(join(shop, 'package.json'), 'utf8');
+      const npmSpy = await failingNpm(shop);
+      const install = () =>
+        installExtension({
+          shopRoot: shop,
+          kind: 'plugin',
+          source: { sourceDir: pkgDir, id: 'needy' },
+        });
+
+      await expect(install()).rejects.toMatchObject({ exitCode: 3 });
+
+      expect(existsSync(dest)).toBe(false);
+      expect(readFileSync(join(shop, 'package.json'), 'utf8')).toBe(before);
+      expect(existsSync(join(shop, 'package-lock.json'))).toBe(false);
+
+      // So the same command works once the cause is gone
+      npmSpy.mockResolvedValue(0);
+      await expect(install()).resolves.toBe('needy');
+      npmSpy.mockRestore();
+    });
+
+    it('restores the version an update replaced', async () => {
+      const { shop, pkgDir, dest } = fixture();
+      mkdirSync(join(dest, 'node_modules'), { recursive: true });
+      writeFileSync(join(dest, 'marker.txt'), 'v1');
+      const npmSpy = await failingNpm(shop);
+
+      await expect(
+        installExtension({
+          shopRoot: shop,
+          kind: 'plugin',
+          source: { sourceDir: pkgDir, id: 'needy' },
+          replace: true,
+        })
+      ).rejects.toMatchObject({ exitCode: 3 });
+      npmSpy.mockRestore();
+
+      expect(readFileSync(join(dest, 'marker.txt'), 'utf8')).toBe('v1');
+      expect(existsSync(join(dest, 'node_modules'))).toBe(true);
+      expect(existsSync(join(dest, 'manifest.js'))).toBe(false);
+    });
+  });
+
+  it('clones --git sources with the URL as an argument, never an option', async () => {
+    const processMod = await import('../src/lib/process.js');
+    const spy = vi.spyOn(processMod, 'run').mockResolvedValue(1);
+    exitSpy = vi.spyOn(process, 'exit').mockImplementation((code) => {
+      throw new Error(`exit:${code}`);
+    });
+    await expect(
+      resolveExtensionSource({ kind: 'plugin', git: '--quiet#main' })
+    ).rejects.toThrow('exit:2');
+    const [, args] = spy.mock.calls[0];
+    spy.mockRestore();
+    expect(args.slice(0, -1)).toEqual([
+      'clone',
+      '--depth',
+      '1',
+      '--branch',
+      'main',
+      '--',
+      '--quiet',
+    ]);
   });
 
   it('rejects install when the extension engine range excludes the shop version', async () => {

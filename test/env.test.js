@@ -1,4 +1,11 @@
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -117,6 +124,20 @@ describe('writeEnvFile / readEnvExample', () => {
     writeEnvFile(root, 'FOO=bar\n');
     expect(readFileSync(join(root, '.env'), 'utf8')).toBe('FOO=bar\n');
     expect(existsSync(join(root, `.env.${process.pid}.tmp`))).toBe(false);
+  });
+
+  it('lets only the owner read a new .env', () => {
+    const root = mkdtempSync(join(tmpdir(), 'env-mode-'));
+    writeEnvFile(root, 'SECRET=1\n');
+    expect(statSync(join(root, '.env')).mode & 0o777).toBe(0o600);
+  });
+
+  it('keeps the permissions of a .env it replaces', () => {
+    const root = mkdtempSync(join(tmpdir(), 'env-mode-keep-'));
+    writeFileSync(join(root, '.env'), 'OLD=1\n');
+    chmodSync(join(root, '.env'), 0o640);
+    writeEnvFile(root, 'NEW=1\n', { force: true });
+    expect(statSync(join(root, '.env')).mode & 0o777).toBe(0o640);
   });
 
   it('refuses overwrite without force', () => {

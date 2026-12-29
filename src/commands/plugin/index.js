@@ -7,7 +7,7 @@ import {
   resolveExtensionSource,
 } from '../../lib/extension-source.js';
 import { setShopExtensions } from '../../lib/extensions-settings.js';
-import { listInstalled } from '../../lib/fs-install.js';
+import { findInstalled, listInstalled } from '../../lib/fs-install.js';
 import { error, info, success } from '../../lib/logger.js';
 import { assertInShop } from '../../lib/project.js';
 
@@ -92,8 +92,8 @@ export async function pluginRemove(args) {
     error('Usage: bermooda plugin remove <plugin-name>');
     process.exit(EXIT.USER);
   }
-  const dest = join(shopRoot, 'app', 'plugins', id);
-  if (!existsSync(dest)) {
+  const dest = findInstalled(shopRoot, 'plugin', id);
+  if (!dest) {
     error(`Plugin not found: ${id}`);
     process.exit(EXIT.USER);
   }

@@ -128,6 +128,29 @@ variable. `peerDependencies` and `bermooda.dependencies` merge into the shop's
 `package.json` and install at the shop root with scripts on, since native addons
 belong there.
 
+If a dependency install fails, the CLI puts the shop back as it was: a new
+extension is removed again, an updated one returns to its previous version, and
+the shop's `package.json` and lockfile are restored.
+
+### MCP config
+
+`bermooda mcp init` writes `.cursor/mcp.json`, which starts the published
+[`@bermooda/mcp`](https://www.npmjs.com/package/@bermooda/mcp) server with
+`npx`. The file holds an admin API key, so only you can read it, and the CLI has
+git ignore it: through `.git/info/exclude` in a checkout, else through
+`.gitignore`. If git already tracks the file, the CLI warns you.
+
+Run the command again to correct a config that CLI 1.5 or older wrote. If you
+copied its server block elsewhere, such as Claude Desktop, replace it there too.
+
+### Files the CLI adds to a shop
+
+npm leaves `.gitignore` and `.npmrc` out of published packages. `install` (from
+npm) and `update` (without git) write a `.gitignore` when the shop has none. If
+the shop's `package.json` lists a dependency by URL, they also set
+`allow-remote=root` in `.npmrc`, which npm 12 needs to install it. An
+`allow-remote` you set yourself stays.
+
 ### Engine compatibility (`bermooda.engine`)
 
 Plugins and themes must declare a semver range in `package.json` under the
