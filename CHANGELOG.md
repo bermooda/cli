@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.2](https://github.com/bermooda/cli/compare/v1.5.1...v1.5.2) (2026-12-29)
+
+
+### Bug Fixes
+
+* make installs and updates recoverable and work on current npm ([#35](https://github.com/bermooda/cli/issues/35)) ([3585e33](https://github.com/bermooda/cli/commit/3585e33330da0811b49d94ba930e8b050dacab8e))
+
 ## [1.5.1](https://github.com/bermooda/cli/compare/v1.5.0...v1.5.1) (2026-12-10)
 
 
